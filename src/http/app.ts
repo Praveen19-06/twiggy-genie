@@ -1,0 +1,143 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import cors from 'cors';
+import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { config } from '../config.js';
+import { TwiggyError } from '../domain/errors.js';
+import { bearer, createEvalUser, createMcpToken, login, publicProfile, signup, updateProfile, userFromToken, type User } from '../domain/users.js';
+import { getMenu, searchRestaurants } from '../domain/catalog.js';
+import { addToCart, cancelOrder, clearCart, listOrders, orderEvents, orderHistory, placeOrder, previewOrder, trackOrder, viewCart } from '../domain/orders.js';
+import { handleMcp } from '../mcp/http.js';
+import { genieChat, getConversation } from '../agent/genie.js';
+
+declare global { namespace Express { interface Request { user?: User } } }
+
+const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) =>
+  (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
+
+async function requireAuth(req: Request, _res: Response, next: NextFunction) {
+  try {
+    const token = bearer(req.headers.authorization) ?? (typeof req.query.token === 'string' ? req.query.token : null);
+    const user = await userFromToken(token);
+    if (!user) throw new TwiggyError('UNAUTHORIZED', 'missing or invalid bearer token');
+    req.user = user;
+    next();
+  } catch (e) { next(e); }
+}
+
+const num = (v: unknown) => (v === undefined || v === '' ? undefined : Number(v));
+const bool = (v: unknown) => (v === undefined ? undefined : v === 'true' || v === '1');
+const list = (v: unknown) => (v === undefined ? undefined : String(v).split(',').map((s) => s.trim()).filter(Boolean));
+
+export function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(cors({ exposedHeaders: ['WWW-Authenticate', 'Mcp-Session-Id'] }));
+  app.use(express.json({ limit: '256kb' }));
+
+  app.get('/health', (_req, res) => { res.json({ ok: true }); });
+
+  // ---- MCP ---------------------------------------------------------------------------------------
+  app.all('/mcp', wrap(handleMcp));
+
+  // ---- Auth & profile ------------------------------------------------------------------------------
+  app.post('/api/auth/signup', wrap(async (req, res) => {
+    const { email, password, ...profile } = req.body ?? {};
+    const out = await signup(email, password, profile);
+    res.status(201).json({ token: out.token, user: publicProfile(out.user) });
+  }));
+  app.post('/api/auth/login', wrap(async (req, res) => {
+    const out = await login(req.body?.email, req.body?.password);
+    res.json({ token: out.token, user: publicProfile(out.user) });
+  }));
+  app.get('/api/me', requireAuth, (req, res) => { res.json(publicProfile(req.user!)); });
+  app.patch('/api/me', requireAuth, wrap(async (req, res) => {
+    const { name, diet, allergens, budget, city, address_line, lat, lng } = req.body ?? {};
+    res.json(publicProfile(await updateProfile(req.user!, { name, diet, allergens, budget, city, address_line, lat, lng })));
+  }));
+  app.post('/api/me/mcp-token', requireAuth, wrap(async (req, res) => {
+    res.status(201).json({ token: await createMcpToken(req.user!), mcp_url: `${config.publicBaseUrl}/mcp` });
+  }));
+
+  // Required contract for automated tests: fresh user with the given profile -> MCP bearer token.
+  app.post('/api/eval/token', wrap(async (req, res) => {
+    if (!config.evalTokenEnabled) throw new TwiggyError('NOT_FOUND', 'eval tokens are disabled');
+    const { diet, allergens, city, budget, name, address_line, lat, lng } = req.body ?? {};
+    if (allergens !== undefined && !Array.isArray(allergens)) throw new TwiggyError('BAD_REQUEST', 'allergens must be an array');
+    const out = await createEvalUser({ diet, allergens, city, budget, name, address_line, lat, lng });
+    res.status(201).json({ token: out.token, user: publicProfile(out.user), mcp_url: `${config.publicBaseUrl}/mcp` });
+  }));
+
+  // ---- Commerce API ------------------------------------------------------------------------------
+  app.get('/api/restaurants', requireAuth, wrap(async (req, res) => {
+    const x = req.query;
+    res.json(await searchRestaurants(req.user!, {
+      query: x.query as string | undefined, city: x.city as string | undefined, cuisine: x.cuisine as string | undefined,
+      diet: x.diet as string | undefined, veg_only: bool(x.veg_only), max_price: num(x.max_price), min_rating: num(x.min_rating),
+      max_eta_minutes: num(x.max_eta_minutes), min_spice: num(x.min_spice), max_spice: num(x.max_spice),
+      avoid_allergens: list(x.avoid_allergens), include_closed: bool(x.include_closed), sort_by: x.sort_by as any, limit: num(x.limit),
+    }));
+  }));
+  app.get('/api/restaurants/:id/menu', requireAuth, wrap(async (req, res) => {
+    const x = req.query;
+    res.json(await getMenu(req.user!, req.params.id, {
+      only_safe: !bool(x.include_unsafe), diet: x.diet as string | undefined, avoid_allergens: list(x.avoid_allergens),
+      max_price: num(x.max_price), min_spice: num(x.min_spice), max_spice: num(x.max_spice), query: x.query as string | undefined,
+    }));
+  }));
+  app.get('/api/cart', requireAuth, wrap(async (req, res) => { res.json(await viewCart(req.user!)); }));
+  app.post('/api/cart/items', requireAuth, wrap(async (req, res) => { res.json(await addToCart(req.user!, req.body ?? {})); }));
+  app.delete('/api/cart', requireAuth, wrap(async (req, res) => { await clearCart(req.user!); res.json(await viewCart(req.user!)); }));
+  app.post('/api/orders/preview', requireAuth, wrap(async (req, res) => { res.json(await previewOrder(req.user!, req.body ?? {})); }));
+  app.post('/api/orders', requireAuth, wrap(async (req, res) => { res.status(201).json(await placeOrder(req.user!, req.body ?? {})); }));
+  app.get('/api/orders', requireAuth, wrap(async (req, res) => { res.json(await listOrders(req.user!)); }));
+  app.get('/api/orders/history', requireAuth, wrap(async (req, res) => { res.json(await orderHistory(req.user!)); }));
+
+  // Live order updates (G3). EventSource can't send headers, so the token may come as ?token=.
+  app.get('/api/orders/events', requireAuth, (req, res) => {
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    const uid = req.user!.id;
+    const onUpdate = (e: { user_id: string; order: unknown }) => { if (e.user_id === uid) res.write(`event: order\ndata: ${JSON.stringify(e.order)}\n\n`); };
+    orderEvents.on('update', onUpdate);
+    const ping = setInterval(() => res.write(': ping\n\n'), 20000);
+    req.on('close', () => { clearInterval(ping); orderEvents.off('update', onUpdate); });
+  });
+  app.get('/api/orders/:id', requireAuth, wrap(async (req, res) => { res.json(await trackOrder(req.user!, req.params.id)); }));
+  app.post('/api/orders/:id/cancel', requireAuth, wrap(async (req, res) => { res.json(await cancelOrder(req.user!, req.params.id)); }));
+
+  // ---- Genie ---------------------------------------------------------------------------------------
+  app.post('/api/genie/chat', requireAuth, wrap(async (req, res) => {
+    const message = String(req.body?.message ?? '').trim();
+    if (!message) throw new TwiggyError('BAD_REQUEST', 'message required');
+    if (message.length > 2000) throw new TwiggyError('BAD_REQUEST', 'message too long');
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const token = bearer(req.headers.authorization)!;
+    try {
+      await genieChat({ user: req.user!, token, conversationId: req.body?.conversation_id, message, emit: send });
+    } catch (e) {
+      send('error', { message: e instanceof Error ? e.message : String(e) });
+    }
+    res.end();
+  }));
+  app.get('/api/genie/conversations/:id', requireAuth, wrap(async (req, res) => { res.json(await getConversation(req.user!, req.params.id)); }));
+
+  // ---- Web app ---------------------------------------------------------------------------------------
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const webDist = [path.join(here, '../../web/dist'), path.join(here, '../../../web/dist')].find((p) => existsSync(p));
+  if (webDist) {
+    app.use(express.static(webDist));
+    app.get(/^\/(?!api\/|mcp).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
+  }
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof TwiggyError) { res.status(err.status).json(err.toJSON()); return; }
+    if ((err as any)?.type === 'entity.parse.failed') { res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'invalid JSON body' } }); return; }
+    console.error(err);
+    res.status(500).json({ error: { code: 'INTERNAL', message: 'internal error' } });
+  });
+  return app;
+}

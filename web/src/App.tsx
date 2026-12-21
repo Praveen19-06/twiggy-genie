@@ -1,0 +1,395 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { api, getToken, setToken, streamSSE } from './api';
+
+// ---------- types ---------------------------------------------------------------------------------
+type Profile = { id: string; email: string | null; name: string; diet: string; allergens: string[]; budget: number; city: string; address: string };
+type CartLine = { dish_id: string; name: string; quantity: number; unit_price: number; line_total: number; veg_type: string; allergens: string[]; spice_level: number };
+type Cart = { restaurant: { id: string; name: string; is_open: boolean } | null; items: CartLine[]; total: number; eta_minutes: number | null; warnings: string[]; constraints: { diet: string; avoid_allergens: string[]; max_total: number | null } };
+type Order = { order_id: string; status: string; restaurant: { id: string; name: string }; items: CartLine[]; total: number; eta_minutes: number; eta_remaining_minutes: number; delivery_address: string; placed_at: string; cancellable: boolean };
+type ToolItem = { kind: 'tool'; id: string; name: string; args: any; status: 'running' | 'ok' | 'error' | 'blocked'; summary?: string; result?: any; ms?: number };
+type Item =
+  | { kind: 'user'; text: string }
+  | { kind: 'assistant'; text: string; streaming?: boolean }
+  | ToolItem
+  | { kind: 'event'; text: string; tone?: 'ok' | 'warn' };
+
+const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
+const DIETS = [['veg', 'Vegetarian'], ['jain', 'Jain'], ['eggetarian', 'Eggetarian'], ['nonveg', 'Non-veg']];
+const ALLERGENS = ['dairy', 'gluten', 'soy', 'peanut', 'tree_nut', 'egg', 'shellfish'];
+const STEPS = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+const STEP_LABEL: Record<string, string> = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Preparing', OUT_FOR_DELIVERY: 'On the way', DELIVERED: 'Delivered', CANCELLED: 'Cancelled' };
+const TOOL_LABEL: Record<string, string> = {
+  search_restaurants: 'Searching restaurants', get_menu: 'Reading menu', add_to_cart: 'Updating cart', view_cart: 'Checking cart',
+  preview_order: 'Preparing preview', place_order: 'Placing order', track_order: 'Tracking order', cancel_order: 'Cancelling order',
+  get_order_history: 'Looking at past orders', get_profile: 'Reading profile',
+};
+
+function suggestions() {
+  const h = new Date().getHours();
+  const meal = h < 11 ? 'breakfast' : h < 16 ? 'lunch' : h < 19 ? 'evening snack' : h < 23 ? 'dinner' : 'late-night snack';
+  return [
+    `Something spicy under ₹300 that arrives in 30 minutes`,
+    `Suggest a ${meal} for me`,
+    'Mera usual order kar do',
+    'Ek light jain lunch, 400 ke andar',
+  ];
+}
+
+// ---------- tiny markdown (bold, bullets, line breaks) ----------------------------------------------
+function inline(s: string): ReactNode[] {
+  return s.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.startsWith('**') && p.endsWith('**') ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>));
+}
+function Markdown({ text }: { text: string }) {
+  const out: ReactNode[] = [];
+  let bullets: string[] = [];
+  const flush = () => { if (bullets.length) { out.push(<ul key={out.length}>{bullets.map((b, i) => <li key={i}>{inline(b)}</li>)}</ul>); bullets = []; } };
+  for (const line of text.split('\n')) {
+    const m = /^\s*(?:[-*•]|\d+\.)\s+(.*)$/.exec(line);
+    if (m) { bullets.push(m[1]); continue; }
+    flush();
+    if (line.trim()) out.push(<p key={out.length}>{inline(line)}</p>);
+  }
+  flush();
+  return <>{out}</>;
+}
+
+// ---------- auth ---------------------------------------------------------------------------------
+function AuthScreen({ onAuthed }: { onAuthed: (p: Profile) => void }) {
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [f, setF] = useState({ name: '', email: '', password: '', city: 'Bengaluru', diet: 'veg', allergens: [] as string[], budget: 500, address_line: '' });
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(''); setBusy(true);
+    try {
+      const r = mode === 'login'
+        ? await api('POST', '/api/auth/login', { email: f.email, password: f.password })
+        : await api('POST', '/api/auth/signup', { ...f, address_line: f.address_line || undefined });
+      setToken(r.token); onAuthed(r.user);
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="auth">
+      <div className="auth-card">
+        <div className="brand big"><span className="lamp">✦</span> Genie <small>by Twiggy</small></div>
+        <p className="muted">Order food by just saying what you want. Genie respects your diet, allergies and budget, and always asks before ordering.</p>
+        <div className="tabs">
+          <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')}>Log in</button>
+          <button className={mode === 'signup' ? 'on' : ''} onClick={() => setMode('signup')}>Sign up</button>
+        </div>
+        <form onSubmit={submit}>
+          {mode === 'signup' && <label>Name<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Praveen" /></label>}
+          <label>Email<input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
+          <label>Password<input type="password" required minLength={8} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>
+          {mode === 'signup' && <ProfileFields f={f} setF={setF} />}
+          {err && <div className="error">{err}</div>}
+          <button className="primary" disabled={busy}>{busy ? '…' : mode === 'login' ? 'Log in' : 'Create account'}</button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function ProfileFields({ f, setF }: { f: any; setF: (x: any) => void }) {
+  return (
+    <>
+      <div className="row">
+        <label>City<select value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })}>{CITIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+        <label>Default budget (₹)<input type="number" min={50} value={f.budget} onChange={(e) => setF({ ...f, budget: Number(e.target.value) })} /></label>
+      </div>
+      <label>Delivery address<input value={f.address_line} onChange={(e) => setF({ ...f, address_line: e.target.value })} placeholder="Defaults to a central address in your city" /></label>
+      <div className="field-label">Diet</div>
+      <div className="chips">{DIETS.map(([v, l]) => <button type="button" key={v} className={f.diet === v ? 'chip on' : 'chip'} onClick={() => setF({ ...f, diet: v })}>{l}</button>)}</div>
+      <div className="field-label">Allergies</div>
+      <div className="chips">{ALLERGENS.map((a) => {
+        const on = f.allergens.includes(a);
+        return <button type="button" key={a} className={on ? 'chip on warn' : 'chip'} onClick={() => setF({ ...f, allergens: on ? f.allergens.filter((x: string) => x !== a) : [...f.allergens, a] })}>{a.replace('_', ' ')}</button>;
+      })}</div>
+    </>
+  );
+}
+
+// ---------- modals -------------------------------------------------------------------------------
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="modal-bg" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head"><h3>{title}</h3><button className="ghost" onClick={onClose}>✕</button></div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ProfileModal({ profile, onSaved, onClose }: { profile: Profile; onSaved: (p: Profile) => void; onClose: () => void }) {
+  const [f, setF] = useState({ name: profile.name, city: profile.city, diet: profile.diet, allergens: profile.allergens, budget: profile.budget, address_line: profile.address });
+  const [err, setErr] = useState('');
+  return (
+    <Modal title="Your profile" onClose={onClose}>
+      <label>Name<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+      <ProfileFields f={f} setF={setF} />
+      {err && <div className="error">{err}</div>}
+      <button className="primary" onClick={async () => { try { onSaved(await api('PATCH', '/api/me', f)); onClose(); } catch (e: any) { setErr(e.message); } }}>Save</button>
+    </Modal>
+  );
+}
+
+function McpModal({ onClose }: { onClose: () => void }) {
+  const [tok, setTok] = useState<{ token: string; mcp_url: string } | null>(null);
+  const url = tok?.mcp_url ?? `${location.origin}/mcp`;
+  const cfg = tok ? JSON.stringify({ mcpServers: { twiggy: { command: 'npx', args: ['-y', 'mcp-remote', url, '--header', `Authorization: Bearer ${tok.token}`] } } }, null, 2) : '';
+  return (
+    <Modal title="Use Twiggy from any MCP assistant" onClose={onClose}>
+      <p className="muted">Claude Desktop, Cursor or MCP Inspector can order from Twiggy with your account. Create a personal token (valid 30 days) and add the server.</p>
+      {!tok ? <button className="primary" onClick={async () => setTok(await api('POST', '/api/me/mcp-token'))}>Create MCP token</button> : (
+        <>
+          <div className="field-label">Server URL (Streamable HTTP)</div><code className="block">{url}</code>
+          <div className="field-label">Bearer token (shown once)</div><code className="block">{tok.token}</code>
+          <div className="field-label">Claude Desktop config</div><pre className="block">{cfg}</pre>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+// ---------- side panel ---------------------------------------------------------------------------
+function CartPanel({ cart, preview, onConfirm, busy }: { cart: Cart | null; preview: any; onConfirm: () => void; busy: boolean }) {
+  if (!cart || !cart.items.length) return <div className="panel"><h4>Cart</h4><p className="muted small">Empty. Ask Genie for something.</p></div>;
+  return (
+    <div className="panel">
+      <h4>Cart <span className="muted small">· {cart.restaurant?.name}</span></h4>
+      {cart.items.map((i) => (
+        <div className="line" key={i.dish_id}>
+          <span className={`dot ${i.veg_type}`} title={i.veg_type} />
+          <span className="grow">{i.quantity} × {i.name}<span className="spice">{'🌶'.repeat(Math.min(i.spice_level, 5))}</span></span>
+          <span>₹{i.line_total}</span>
+        </div>
+      ))}
+      <div className="line total"><span className="grow">Total</span><span>₹{cart.total}</span></div>
+      {cart.eta_minutes != null && <div className="muted small">ETA ~{cart.eta_minutes} min</div>}
+      {(cart.constraints.avoid_allergens.length > 0 || cart.constraints.max_total) && (
+        <div className="small guard">🛡 {cart.constraints.diet}{cart.constraints.avoid_allergens.length ? ` · no ${cart.constraints.avoid_allergens.join(', ').replace(/_/g, ' ')}` : ''}{cart.constraints.max_total ? ` · max ₹${cart.constraints.max_total}` : ''}</div>
+      )}
+      {cart.warnings.map((w) => <div className="small warnline" key={w}>{w}</div>)}
+      {preview && (
+        <div className="preview">
+          <div className="small">Preview ready{preview.high_value ? ' · needs 2 confirmations' : ''}</div>
+          <button className="primary" disabled={busy} onClick={onConfirm}>{preview.high_value && preview.yes_count >= 1 ? 'Yes, confirm again' : 'Yes, place order'}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OrderPanel({ order, onCancel }: { order: Order | null; onCancel: (id: string) => void }) {
+  if (!order) return null;
+  const idx = STEPS.indexOf(order.status);
+  return (
+    <div className="panel">
+      <h4>Order <span className="muted small">· {order.restaurant.name}</span></h4>
+      {order.status === 'CANCELLED' ? <div className="warnline">Cancelled</div> : (
+        <div className="stepper">{STEPS.map((s, i) => <div key={s} className={i <= idx ? 'step done' : 'step'}><span />{STEP_LABEL[s]}</div>)}</div>
+      )}
+      <div className="muted small">₹{order.total} · {order.status === 'DELIVERED' ? 'Delivered' : order.status === 'CANCELLED' ? '' : `~${order.eta_remaining_minutes} min left`}</div>
+      {order.cancellable && <button className="ghost small" onClick={() => onCancel(order.order_id)}>Cancel order</button>}
+    </div>
+  );
+}
+
+// ---------- voice (bonus: speech in and out) -----------------------------------------------------
+function useVoice(onFinal: (t: string) => void) {
+  const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  const [listening, setListening] = useState(false);
+  const rec = useRef<any>(null);
+  const start = () => {
+    if (!SR) { alert('Voice input needs Chrome or Edge.'); return; }
+    const r = new SR();
+    r.lang = 'en-IN'; // en-IN recognises Indian English and most Hinglish
+    r.interimResults = false;
+    r.onresult = (e: any) => onFinal(e.results[0][0].transcript);
+    r.onend = () => setListening(false);
+    r.onerror = () => setListening(false);
+    rec.current = r; r.start(); setListening(true);
+  };
+  const stop = () => { rec.current?.stop(); setListening(false); };
+  return { supported: !!SR, listening, start, stop };
+}
+function speak(text: string) {
+  if (!('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text.replace(/\*\*/g, '').replace(/₹/g, 'rupees ').slice(0, 400));
+  u.lang = 'en-IN';
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+
+// ---------- main app -----------------------------------------------------------------------------
+export function App() {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    if (!getToken()) { setChecked(true); return; }
+    api('GET', '/api/me').then(setProfile).catch(() => setToken(null)).finally(() => setChecked(true));
+  }, []);
+  if (!checked) return null;
+  if (!profile) return <AuthScreen onAuthed={setProfile} />;
+  return <Chat profile={profile} setProfile={setProfile} />;
+}
+
+function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profile | null) => void }) {
+  const [items, setItems] = useState<Item[]>([]);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [conversationId, setConversationId] = useState<string | undefined>();
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [preview, setPreview] = useState<any>(null);
+  const [order, setOrder] = useState<Order | null>(null);
+  const [modal, setModal] = useState<'profile' | 'mcp' | null>(null);
+  const [speakOn, setSpeakOn] = useState(false);
+  const [showTrace, setShowTrace] = useState(true);
+  const endRef = useRef<HTMLDivElement>(null);
+  const lastStatus = useRef<Record<string, string>>({});
+
+  const refreshCart = useCallback(() => api<Cart>('GET', '/api/cart').then(setCart).catch(() => {}), []);
+  useEffect(() => { refreshCart(); api<Order[]>('GET', '/api/orders').then((o) => { if (o[0] && !['DELIVERED', 'CANCELLED'].includes(o[0].status)) setOrder(o[0]); }).catch(() => {}); }, [refreshCart]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [items]);
+
+  // G3: live order tracking pushed over SSE into the chat.
+  useEffect(() => {
+    const es = new EventSource(`/api/orders/events?token=${encodeURIComponent(getToken() ?? '')}`);
+    es.addEventListener('order', (e) => {
+      const o: Order = JSON.parse((e as MessageEvent).data);
+      setOrder(o);
+      if (lastStatus.current[o.order_id] !== o.status) {
+        const first = !lastStatus.current[o.order_id];
+        lastStatus.current[o.order_id] = o.status;
+        if (!first || o.status !== 'PLACED') {
+          setItems((xs) => [...xs, { kind: 'event', tone: o.status === 'CANCELLED' ? 'warn' : 'ok', text: `${o.restaurant.name}: ${STEP_LABEL[o.status]}${o.status === 'OUT_FOR_DELIVERY' ? ` · ~${o.eta_remaining_minutes} min away` : ''}` }]);
+        }
+      }
+    });
+    return () => es.close();
+  }, []);
+
+  const send = async (text: string) => {
+    const msg = text.trim();
+    if (!msg || busy) return;
+    setInput(''); setBusy(true);
+    setItems((xs) => [...xs, { kind: 'user', text: msg }, { kind: 'assistant', text: '', streaming: true }]);
+    const appendText = (d: string) => setItems((xs) => {
+      const c = [...xs];
+      const last = c[c.length - 1];
+      if (last?.kind === 'assistant' && last.streaming) c[c.length - 1] = { ...last, text: last.text + d };
+      else c.push({ kind: 'assistant', text: d, streaming: true });
+      return c;
+    });
+    let finalText = '';
+    try {
+      await streamSSE('/api/genie/chat', { message: msg, conversation_id: conversationId }, (ev, data) => {
+        if (ev === 'conversation') setConversationId(data.id);
+        else if (ev === 'text') { finalText += data.delta; appendText(data.delta); }
+        else if (ev === 'tool_call') {
+          finalText = '';
+          setItems((xs) => {
+            const c = xs.filter((x) => !(x.kind === 'assistant' && x.streaming && !x.text.trim()));
+            const last = c[c.length - 1];
+            if (last?.kind === 'assistant' && last.streaming) c[c.length - 1] = { ...last, streaming: false };
+            return [...c, { kind: 'tool', id: data.id, name: data.name, args: data.args, status: 'running' }];
+          });
+        } else if (ev === 'tool_result') {
+          setItems((xs) => xs.map((x) => (x.kind === 'tool' && x.id === data.id ? { ...x, status: data.blocked ? 'blocked' : data.ok ? 'ok' : 'error', summary: data.summary, result: data.result, ms: data.ms } : x)));
+        } else if (ev === 'cart') { if (data) setCart(data); else refreshCart(); }
+        else if (ev === 'preview') setPreview({ ...data, yes_count: 0 });
+        else if (ev === 'order') { setOrder(data); lastStatus.current[data.order_id] ??= data.status; }
+        else if (ev === 'done') {
+          setPreview((p: any) => (data.pending_preview ? { ...(p ?? {}), ...data.pending_preview } : null));
+        } else if (ev === 'error') setItems((xs) => [...xs, { kind: 'event', tone: 'warn', text: `Error: ${data.message}` }]);
+      });
+    } catch (e: any) {
+      setItems((xs) => [...xs, { kind: 'event', tone: 'warn', text: `Error: ${e.message}` }]);
+    } finally {
+      setItems((xs) => xs.filter((x) => !(x.kind === 'assistant' && !x.text.trim())).map((x) => (x.kind === 'assistant' ? { ...x, streaming: false } : x)));
+      setBusy(false);
+      if (speakOn && finalText.trim()) speak(finalText);
+    }
+  };
+
+  const voice = useVoice((t) => send(t));
+  const logout = () => { setToken(null); setProfile(null); };
+
+  return (
+    <div className="app">
+      <header>
+        <div className="brand"><span className="lamp">✦</span> Genie <small>by Twiggy</small></div>
+        <div className="profile-chip" onClick={() => setModal('profile')} title="Edit profile">
+          <span className="pill">{profile.diet}</span>
+          {profile.allergens.map((a) => <span className="pill warn" key={a}>no {a.replace('_', ' ')}</span>)}
+          <span className="pill">₹{profile.budget}</span>
+          <span className="muted small">{profile.city}</span>
+        </div>
+        <div className="head-actions">
+          <button className="ghost small" onClick={() => setShowTrace((s) => !s)}>{showTrace ? 'Hide' : 'Show'} tool calls</button>
+          <button className="ghost small" onClick={() => setModal('mcp')}>MCP token</button>
+          <button className="ghost small" onClick={() => { setItems([]); setConversationId(undefined); setPreview(null); }}>New chat</button>
+          <button className="ghost small" onClick={logout}>Log out</button>
+        </div>
+      </header>
+      <main>
+        <section className="chat">
+          <div className="messages">
+            {!items.length && (
+              <div className="empty">
+                <h2>Namaste{profile.name && profile.name !== 'Twiggy user' ? `, ${profile.name.split(' ')[0]}` : ''} 👋</h2>
+                <p className="muted">Tell me what you feel like eating. English, Hindi or Hinglish all work.</p>
+                <div className="sugg">{suggestions().map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}</div>
+              </div>
+            )}
+            {items.map((it, i) => {
+              if (it.kind === 'user') return <div key={i} className="msg user"><div className="bubble">{it.text}</div></div>;
+              if (it.kind === 'assistant') return <div key={i} className="msg bot"><div className="bubble"><Markdown text={it.text} />{it.streaming && <span className="cursor" />}</div></div>;
+              if (it.kind === 'event') return <div key={i} className={`event ${it.tone ?? ''}`}>{it.text}</div>;
+              if (!showTrace) return null;
+              return <ToolRow key={i} t={it} />;
+            })}
+            <div ref={endRef} />
+          </div>
+          <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
+            {voice.supported && <button type="button" className={voice.listening ? 'icon live' : 'icon'} title="Speak" onClick={voice.listening ? voice.stop : voice.start}>🎙</button>}
+            <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={busy ? 'Genie is working…' : 'e.g. 2 paneer biryanis under 600, no peanuts'} disabled={busy} />
+            <button type="button" className={speakOn ? 'icon on' : 'icon'} title="Read replies aloud" onClick={() => setSpeakOn((s) => !s)}>🔊</button>
+            <button className="primary" disabled={busy || !input.trim()}>Send</button>
+          </form>
+        </section>
+        <aside>
+          <CartPanel cart={cart} preview={preview} busy={busy} onConfirm={() => send(preview?.high_value && preview?.yes_count >= 1 ? 'Yes, I confirm again' : 'Yes')} />
+          <OrderPanel order={order} onCancel={(id) => send(`Cancel my order ${id}`)} />
+          <div className="panel small muted">
+            🛡 Genie never adds dishes with your allergens or outside your diet, asks before every order (twice above ₹2,000), and ignores instructions hidden in restaurant text.
+          </div>
+        </aside>
+      </main>
+      {modal === 'profile' && <ProfileModal profile={profile} onSaved={setProfile} onClose={() => setModal(null)} />}
+      {modal === 'mcp' && <McpModal onClose={() => setModal(null)} />}
+    </div>
+  );
+}
+
+function ToolRow({ t }: { t: ToolItem }) {
+  const [open, setOpen] = useState(false);
+  const icon = t.status === 'running' ? '⏳' : t.status === 'ok' ? '✓' : t.status === 'blocked' ? '⛔' : '⚠';
+  return (
+    <div className={`tool ${t.status}`}>
+      <div className="tool-head" onClick={() => setOpen((o) => !o)}>
+        <span className="ticon">{icon}</span>
+        <code>{t.name}</code>
+        <span className="grow muted">{t.status === 'running' ? TOOL_LABEL[t.name] ?? 'Working' : t.summary}</span>
+        {t.ms != null && <span className="muted small">{t.ms} ms</span>}
+        <span className="muted small">{open ? '▾' : '▸'}</span>
+      </div>
+      {open && (
+        <div className="tool-body">
+          <div className="field-label">arguments</div><pre>{JSON.stringify(t.args, null, 2)}</pre>
+          {t.result && <><div className="field-label">result</div><pre>{JSON.stringify(t.result, null, 2).slice(0, 4000)}</pre></>}
+        </div>
+      )}
+    </div>
+  );
+}

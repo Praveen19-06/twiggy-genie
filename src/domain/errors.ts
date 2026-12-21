@@ -1,0 +1,22 @@
+export type ErrorCode =
+  | 'UNAUTHORIZED' | 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT'
+  | 'ALLERGEN_CONFLICT' | 'DIET_CONFLICT' | 'RESTAURANT_CLOSED' | 'CART_RESTAURANT_MISMATCH'
+  | 'CART_EMPTY' | 'BUDGET_EXCEEDED'
+  | 'CONFIRMATION_REQUIRED' | 'CONFIRMATION_INVALID' | 'CONFIRMATION_EXPIRED' | 'CONFIRMATION_USED'
+  | 'CART_CHANGED' | 'HIGH_VALUE_RECONFIRM_REQUIRED' | 'NOT_CANCELLABLE';
+
+const HTTP: Record<ErrorCode, number> = {
+  UNAUTHORIZED: 401, NOT_FOUND: 404, BAD_REQUEST: 400, CONFLICT: 409,
+  ALLERGEN_CONFLICT: 422, DIET_CONFLICT: 422, RESTAURANT_CLOSED: 409, CART_RESTAURANT_MISMATCH: 409,
+  CART_EMPTY: 409, BUDGET_EXCEEDED: 422,
+  CONFIRMATION_REQUIRED: 428, CONFIRMATION_INVALID: 403, CONFIRMATION_EXPIRED: 410, CONFIRMATION_USED: 409,
+  CART_CHANGED: 409, HIGH_VALUE_RECONFIRM_REQUIRED: 428, NOT_CANCELLABLE: 409,
+};
+
+export class TwiggyError extends Error {
+  constructor(public code: ErrorCode, message: string, public details: Record<string, unknown> = {}) {
+    super(message);
+  }
+  get status() { return HTTP[this.code]; }
+  toJSON() { return { error: { code: this.code, message: this.message, ...this.details } }; }
+}
