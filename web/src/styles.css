@@ -138,3 +138,4 @@ code.block, pre.block { display: block; background: var(--bg); padding: 10px; bo
 .diet-opt:hover { background: var(--bg); } .diet-opt.on { background: var(--brand-soft); }
 .diet-opt b { display: block; font-size: 14px; } .diet-opt small { display: block; color: var(--muted); font-size: 12px; }
 .diet-icon { font-size: 18px; width: 24px; text-align: center; } .tick { color: var(--brand); font-weight: 700; }
+.inline-code { font-size: 12.5px; background: var(--bg); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; }

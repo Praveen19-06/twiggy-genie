@@ -9,7 +9,8 @@ const needsSsl = /neon\.tech|supabase\.co|sslmode=require/.test(config.databaseU
 export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
   ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
-  max: 10,
+  // A serverless instance serves few requests at once and many instances may run; keep each pool small.
+  max: config.serverless ? 4 : 10,
   // Hosted Postgres (Neon) drops idle connections; recycle ours first and keep live ones warm.
   idleTimeoutMillis: 30_000,
   keepAlive: true,

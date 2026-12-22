@@ -8,7 +8,7 @@ import { config } from '../config.js';
 import { TwiggyError } from '../domain/errors.js';
 import { bearer, createEvalUser, createMcpToken, login, publicProfile, signup, updateProfile, userFromToken, type User } from '../domain/users.js';
 import { getMenu, searchRestaurants } from '../domain/catalog.js';
-import { addToCart, cancelOrder, clearCart, listOrders, orderEvents, orderHistory, placeOrder, previewOrder, trackOrder, viewCart } from '../domain/orders.js';
+import { addToCart, cancelOrder, clearCart, listOrders, LOOKBACK_MS, orderChangesSince, orderHistory, placeOrder, previewOrder, trackOrder, viewCart } from '../domain/orders.js';
 import { handleMcp } from '../mcp/http.js';
 import { genieChat, getConversation } from '../agent/genie.js';
 
@@ -99,11 +99,54 @@ export function createApp() {
   app.get('/api/orders/events', requireAuth, (req, res) => {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
+    res.write('retry: 2000\n\n'); // the browser reconnects 2 s after the stream ends
     const uid = req.user!.id;
-    const onUpdate = (e: { user_id: string; order: unknown }) => { if (e.user_id === uid) res.write(`event: order\ndata: ${JSON.stringify(e.order)}\n\n`); };
-    orderEvents.on('update', onUpdate);
-    const ping = setInterval(() => res.write(': ping\n\n'), 20000);
-    req.on('close', () => { clearInterval(ping); orderEvents.off('update', onUpdate); });
+    // Each check reads orders changed since the previous one, looking back LOOKBACK_MS more to catch writes
+    // that commit late; `sent` (order id -> status and update time) drops what this listener already has.
+    // The event id carries the cursor plus the recently sent statuses, and the browser sends it back as
+    // Last-Event-ID when it reconnects, so a new connection (or another server instance) resumes exactly:
+    // nothing missed, nothing repeated.
+    const sent = new Map<string, { status: string; at: number }>();
+    let cursor: number | null = null;
+    const resume = String(req.headers['last-event-id'] ?? '');
+    const m = /^(\d+(?:\.\d+)?)\|(.*)$/.exec(resume);
+    if (m) {
+      cursor = Number(m[1]);
+      for (const pair of m[2].split(',').filter(Boolean)) {
+        const [id, status, at] = pair.split(':');
+        if (id && status && Number(at)) sent.set(id, { status, at: Number(at) });
+      }
+    }
+    const eventId = () => `${cursor}|${[...sent].filter(([, v]) => v.at > (cursor ?? 0) - LOOKBACK_MS).map(([k, v]) => `${k}:${v.status}:${v.at}`).join(',')}`;
+    let closed = false;
+    let busy = false;
+    const started = Date.now();
+    const finish = () => { if (closed) return; closed = true; clearInterval(poll); clearInterval(ping); res.end(); };
+    const check = async () => {
+      if (closed || busy) return;
+      busy = true;
+      try {
+        const fresh = cursor === null;
+        const out = await orderChangesSince(uid, fresh ? null : cursor! - LOOKBACK_MS);
+        cursor = out.now_ms;
+        for (const { order: o, updated_ms } of out.changes) {
+          if (sent.get(o.order_id)?.status === o.status) continue;
+          sent.set(o.order_id, { status: o.status, at: updated_ms });
+          // A new listener already has the current state (it just loaded it); only later changes are news.
+          if (!fresh && !closed) res.write(`id: ${eventId()}\nevent: order\ndata: ${JSON.stringify(o)}\n\n`);
+        }
+        if (!closed) res.write(`id: ${eventId()}\n: tick\n\n`);
+      } catch (e) {
+        console.warn('order events:', e instanceof Error ? e.message : e);
+      } finally {
+        busy = false;
+      }
+      if (config.sseMaxSeconds > 0 && Date.now() - started > config.sseMaxSeconds * 1000) finish();
+    };
+    const poll = setInterval(check, 2000);
+    const ping = setInterval(() => { if (!closed) res.write(': ping\n\n'); }, 20000);
+    req.on('close', finish);
+    void check();
   });
   app.get('/api/orders/:id', requireAuth, wrap(async (req, res) => { res.json(await trackOrder(req.user!, req.params.id)); }));
   app.post('/api/orders/:id/cancel', requireAuth, wrap(async (req, res) => { res.json(await cancelOrder(req.user!, req.params.id)); }));

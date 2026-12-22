@@ -20,7 +20,7 @@ how the agent decides to ask or act, and one eval failure and what was changed.
 4. Paste the final summary from `evals/results.md` into the README "Results" section without changing the numbers. Fill in WALKTHROUGH.md
    section 3 with one real failure and its fix.
 5. Create a NEW public GitHub repo (it must be created after the brief unlocked) and push.
-6. Deploy (render.yaml + Neon). Set PUBLIC_BASE_URL, then replace `<your-deployment>` / `<host>` in the README.
+6. Deploy on Vercel (vercel.json + Neon pooled URL; region sin1) or Render (render.yaml) as the backup. Then replace `<your-deployment>` / `<host>` in the README.
 7. Check the MCP server from a real client (MCP Inspector or Claude Desktop via mcp-remote), as the README describes.
 
 ## Notes

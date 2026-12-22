@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { pool } from './pool.js';
 import { migrate } from './migrate.js';
@@ -49,6 +49,7 @@ export async function seed() {
   return { restaurants: restaurants.length, dishes: dishes.length };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run directly (npm run db:seed or node dist/src/db/seed.js). pathToFileURL keeps this working on Windows too.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   seed().then((r) => { console.log('seeded', r); return pool.end(); });
 }

@@ -179,3 +179,65 @@ describe('lifecycle simulator', () => {
     expect((await api(B(), 'POST', `/api/orders/${o.body.order_id}/cancel`, b)).status).toBe(404);
   });
 });
+
+// Reads an SSE stream until `stopAfterTicks` id-carrying blocks have arrived; returns order events and the last id.
+async function readEvents(base: string, token: string, opts: { lastEventId?: string; stopAfterTicks: number; onTick?: (n: number) => Promise<void> }) {
+  const ctrl = new AbortController();
+  const res = await fetch(`${base}/api/orders/events?token=${token}`, { headers: opts.lastEventId ? { 'last-event-id': opts.lastEventId } : {}, signal: ctrl.signal });
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '', lastId = '', ticks = 0;
+  const events: { status: string; order_id: string }[] = [];
+  try {
+    while (ticks < opts.stopAfterTicks) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        let ev = '', data = '', id = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('id: ')) id = line.slice(4);
+          else if (line.startsWith('event: ')) ev = line.slice(7);
+          else if (line.startsWith('data: ')) data += line.slice(6);
+        }
+        if (id) lastId = id;
+        if (ev === 'order') events.push(JSON.parse(data));
+        else if (id) { ticks++; if (opts.onTick) await opts.onTick(ticks); }
+      }
+    }
+  } finally { ctrl.abort(); }
+  return { events, lastId };
+}
+
+describe('live order events', () => {
+  it('sends each status change once, resumes exactly after a reconnect, and nothing for state a new listener already has', async () => {
+    const t = await evalToken(B(), { diet: 'nonveg', city: 'Bengaluru' });
+    await api(B(), 'POST', '/api/cart/items', t, { dish_id: 'D0001' });
+    const p = await api(B(), 'POST', '/api/orders/preview', t);
+    const o = await api(B(), 'POST', '/api/orders', t, { confirmation_id: p.body.confirmation_id });
+    const id = o.body.order_id;
+    // Freeze the simulator for this order (placed "in the future") and drive the status by hand.
+    await pool.query(`UPDATE orders SET placed_at = now() + interval '1 hour' WHERE id=$1`, [id]);
+    const setStatus = (s: string) => pool.query(`UPDATE orders SET status=$2, updated_at=now() WHERE id=$1`, [id, s]);
+
+    // Fresh listener: the just-placed order is known state, so no event; then ACCEPTED arrives once.
+    const first = await readEvents(B(), t, { stopAfterTicks: 4, onTick: async (n) => { if (n === 1) await setStatus('ACCEPTED'); } });
+    expect(first.events.map((e) => e.status)).toEqual(['ACCEPTED']);
+    expect(first.events[0].order_id).toBe(id);
+
+    // Changes while disconnected are delivered on reconnect, without repeating ACCEPTED.
+    await setStatus('PREPARING');
+    const second = await readEvents(B(), t, { lastEventId: first.lastId, stopAfterTicks: 3 });
+    expect(second.events.map((e) => e.status)).toEqual(['PREPARING']);
+
+    // Reconnecting right after PREPARING was sent (still inside the 5 s look-back) must not send it again.
+    const again = await readEvents(B(), t, { lastEventId: second.lastId, stopAfterTicks: 2 });
+    expect(again.events).toEqual([]);
+
+    // A new listener without Last-Event-ID gets nothing for the current state.
+    const third = await readEvents(B(), t, { stopAfterTicks: 3 });
+    expect(third.events).toEqual([]);
+  }, 30_000);
+});

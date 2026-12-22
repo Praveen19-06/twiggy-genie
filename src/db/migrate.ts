@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { pool } from './pool.js';
 
@@ -14,6 +14,7 @@ export async function migrate() {
   await pool.query(readFileSync(file, 'utf8'));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run directly (npm run db:migrate or node dist/src/db/migrate.js). pathToFileURL keeps this working on Windows too.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   migrate().then(() => { console.log('migrated'); return pool.end(); });
 }

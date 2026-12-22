@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { EventEmitter } from 'node:events';
 import { pool, q, tx, type Db } from '../db/pool.js';
 import { config } from '../config.js';
 import { TwiggyError } from './errors.js';
@@ -13,9 +12,6 @@ export type OrderStatus = (typeof LIFECYCLE)[number] | 'CANCELLED';
 export const CANCELLABLE: OrderStatus[] = ['PLACED', 'ACCEPTED'];
 
 /** Order status changes are published here; the web app streams them to the chat over SSE. */
-export const orderEvents = new EventEmitter();
-orderEvents.setMaxListeners(1000);
-
 interface CartRow { user_id: string; restaurant_id: string | null; avoid_allergens: string[]; diet: string | null; max_total: number | null }
 interface CartItemRow { dish_id: string; quantity: number }
 
@@ -234,7 +230,6 @@ export async function placeOrder(user: User, input: { confirmation_id: string; h
     return o;
   });
   const out = await presentOrder(order);
-  orderEvents.emit('update', { user_id: user.id, order: out });
   return out;
 }
 
@@ -273,11 +268,31 @@ export async function advanceOrders(userId?: string) {
     for (let i = cur + 1; i <= target; i++) {
       history.push({ status: LIFECYCLE[i], at: new Date(new Date(o.placed_at).getTime() + i * step * 1000).toISOString() });
     }
-    const [u] = await q<any>(
-      `UPDATE orders SET status=$2, status_history=$3, updated_at=now() WHERE id=$1 AND status=$4 RETURNING *`,
+    // `AND status=$4` makes concurrent advances (several streams, the timer) safe: only one update wins.
+    await q(
+      `UPDATE orders SET status=$2, status_history=$3, updated_at=now() WHERE id=$1 AND status=$4`,
       [o.id, LIFECYCLE[target], JSON.stringify(history), o.status]);
-    if (u) orderEvents.emit('update', { user_id: u.user_id, order: await presentOrder(u) });
   }
+}
+
+/**
+ * Orders of one user that changed after `sinceMs` (database clock, epoch ms), after advancing their status.
+ * With `sinceMs = null`, the orders that changed in the last `LOOKBACK_MS` (the state a new listener already
+ * knows). Reads the database rather than an in-process event bus, so live tracking works however many server
+ * instances run (Vercel functions, several containers). `now_ms` is the cursor for the next call.
+ */
+export const LOOKBACK_MS = 5000;
+export async function orderChangesSince(userId: string, sinceMs: number | null) {
+  await advanceOrders(userId);
+  const rows = await q<any>(
+    `SELECT *, (EXTRACT(EPOCH FROM now()) * 1000)::float8 AS now_ms, (EXTRACT(EPOCH FROM updated_at) * 1000)::float8 AS updated_ms
+     FROM orders WHERE user_id=$1 AND updated_at > COALESCE(to_timestamp($2::float8 / 1000), now() - make_interval(secs => $3::float8 / 1000))
+     ORDER BY updated_at`, [userId, sinceMs, LOOKBACK_MS]);
+  const [{ now_ms }] = rows.length ? rows : await q<{ now_ms: number }>(`SELECT (EXTRACT(EPOCH FROM now()) * 1000)::float8 AS now_ms`);
+  return {
+    now_ms: Number(now_ms),
+    changes: await Promise.all(rows.map(async ({ now_ms: _n, updated_ms, ...o }) => ({ updated_ms: Number(updated_ms), order: await presentOrder(o) }))),
+  };
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -309,7 +324,6 @@ export async function cancelOrder(user: User, orderId: string) {
     [o.id, JSON.stringify(history), o.status]);
   if (!u) throw new TwiggyError('CONFLICT', 'order status changed while cancelling; try again');
   const out = await presentOrder(u);
-  orderEvents.emit('update', { user_id: user.id, order: out });
   return out;
 }
 

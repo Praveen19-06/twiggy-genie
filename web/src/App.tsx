@@ -37,13 +37,17 @@ function suggestions() {
 
 // ---------- tiny markdown (bold, bullets, line breaks) ----------------------------------------------
 function inline(s: string): ReactNode[] {
-  return s.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.startsWith('**') && p.endsWith('**') ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>));
+  return s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((p, i) => (
+    p.startsWith('**') && p.endsWith('**') && p.length > 4 ? <strong key={i}>{p.slice(2, -2)}</strong>
+      : p.startsWith('`') && p.endsWith('`') && p.length > 2 ? <code key={i} className="inline-code">{p.slice(1, -1)}</code>
+        : <span key={i}>{p}</span>));
 }
 // "**Kadai Paneer (Combo)** – ₹184 (Spice: 4/5)" → a menu-style row with the price on the right.
 const DISH_LINE = /^\*\*([^*]+)\*\*\s*(?:[–—:-]|·)?\s*(?:at\s+[^₹]*?)?₹\s?([\d,]+)\s*(.*)$/;
 function Bullet({ text }: { text: string }) {
   const m = DISH_LINE.exec(text.trim());
-  if (!m) return <li>{inline(text)}</li>;
+  // "**Total:** ₹184" is a label, not a dish.
+  if (!m || m[1].trim().endsWith(':')) return <li>{inline(text)}</li>;
   const extra = m[3].replace(/^[(\s,·–-]+|[)\s]+$/g, '');
   return (
     <li className="dish">
@@ -57,7 +61,7 @@ function Markdown({ text }: { text: string }) {
   let bullets: string[] = [];
   const flush = () => {
     if (!bullets.length) return;
-    const dishy = bullets.every((b) => DISH_LINE.test(b.trim()));
+    const dishy = bullets.every((b) => { const m = DISH_LINE.exec(b.trim()); return !!m && !m[1].trim().endsWith(':'); });
     out.push(<ul key={out.length} className={dishy ? 'dishes' : ''}>{bullets.map((b, i) => <Bullet key={i} text={b} />)}</ul>);
     bullets = [];
   };
@@ -320,8 +324,12 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
   useEffect(() => { refreshCart(); api<Order[]>('GET', '/api/orders').then((o) => { if (o[0] && !['DELIVERED', 'CANCELLED'].includes(o[0].status)) setOrder(o[0]); }).catch(() => {}); }, [refreshCart]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [items]);
 
-  // G3: live order tracking pushed over SSE into the chat.
+  // G3: live order tracking pushed over SSE into the chat. The stream is open only while an order is in
+  // progress (on Vercel an open stream keeps a function running); the server ends it after a few minutes
+  // and the browser reconnects, resuming from the last event id.
+  const trackingId = order && !['DELIVERED', 'CANCELLED'].includes(order.status) ? order.order_id : null;
   useEffect(() => {
+    if (!trackingId) return;
     const es = new EventSource(`/api/orders/events?token=${encodeURIComponent(getToken() ?? '')}`);
     es.addEventListener('order', (e) => {
       const o: Order = JSON.parse((e as MessageEvent).data);
@@ -335,7 +343,20 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
       }
     });
     return () => es.close();
-  }, []);
+  }, [trackingId]);
+
+  // With no order in progress, look for one placed elsewhere (another tab, or an MCP client such as Claude
+  // Desktop) every 20 s while this tab is visible; finding one starts the live stream above.
+  useEffect(() => {
+    if (trackingId) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      api<Order[]>('GET', '/api/orders').then((o) => {
+        if (o[0] && !['DELIVERED', 'CANCELLED'].includes(o[0].status)) { lastStatus.current[o[0].order_id] ??= o[0].status; setOrder(o[0]); }
+      }).catch(() => {});
+    }, 20000);
+    return () => clearInterval(t);
+  }, [trackingId]);
 
   const send = async (text: string) => {
     const msg = text.trim();

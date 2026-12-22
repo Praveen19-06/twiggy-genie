@@ -118,7 +118,7 @@ Errors come back as `isError: true` with a stable code: `ALLERGEN_CONFLICT`, `DI
 - **M6** `npm run eval` (see below).
 - **G1** Streaming replies (SSE), with an expandable tool-call trace showing arguments, result and timing for each call.
 - **G2** Preference memory: `get_order_history` returns "the usual", and Genie offers repeats.
-- **G3** Live order tracking pushed into the chat over SSE (`/api/orders/events`).
+- **G3** Live order tracking pushed into the chat over SSE (`/api/orders/events`). The stream reads order changes from the database and resumes exactly after a reconnect, so it works on serverless hosts too.
 - **Bonus: Hinglish.** Genie understands and replies in Hinglish ("mera usual order kar do"), and the confirmation check recognises Hinglish yes/no ("haan kar do", "nahi").
 - **Bonus: voice.** Speech input (Web Speech API, `en-IN`) and spoken replies, in Chrome and Edge.
 - **Bonus: time-of-day suggestions.** Genie knows the IST meal period and suggests breakfast, lunch, snacks, dinner or late-night options.
@@ -182,11 +182,19 @@ createdb twiggy_test        # or set TEST_DATABASE_URL (in .env or the shell); n
 npm test
 ```
 
-There are 71 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate and budget memory, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
+There are 72 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate and budget memory, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
 
 ## Deploy
 
-Any Docker host works. With Render + Neon:
+### Vercel + Neon (recommended: no sleeping, region next to the database)
+1. Create a Neon Postgres database and copy its **pooled** connection string (the host contains `-pooler`).
+2. Import this repo in Vercel (Add New → Project). `vercel.json` sets everything: build command, the function, routes, and the Singapore region (`sin1`, next to a Neon `ap-southeast-1` database; change it if your database is elsewhere).
+3. Add the environment variables `DATABASE_URL` and `LLM_API_KEY` (Production and Preview). Optional: `LLM_MODEL`, `LLM_FALLBACK_MODELS`. The public URL is taken from Vercel automatically.
+4. Deploy. The build migrates and seeds the database (`node dist/src/db/seed.js`), so `DATABASE_URL` must be set before the first build.
+
+How it runs there: the website is static files from `web/dist`; `/api/*`, `/mcp` and `/health` go to one function (`api/index.js`) that runs the same Express app as `npm start`, with up to 300 s per request (a Genie turn takes 10–80 s). Nothing depends on memory shared between requests: order status is computed from the database clock on every read, and live tracking reads the database (see ARCHITECTURE.md).
+
+### Render + Neon (or any Docker host)
 1. Create a Neon Postgres database and copy its connection string.
 2. Create a new Render Blueprint from this repo (`render.yaml`). Set `DATABASE_URL` and `LLM_API_KEY`. `PUBLIC_BASE_URL` is optional on Render: it defaults to the service's own URL.
 3. On boot the app migrates and seeds the database itself.
@@ -194,7 +202,7 @@ Any Docker host works. With Render + Neon:
 
 On Gemini's free tier each model has its own daily request quota. When `LLM_MODEL` runs out, Genie switches to the next model in `LLM_FALLBACK_MODELS` until it resets; if every model is out, users see a short "try again later" message instead of a provider error. The MCP server and the Commerce API don't use the LLM at all, so quotas never affect them.
 
-The MCP endpoint is stateless (a new server instance per request, bound to the token's user), so it needs no sticky sessions. The order simulator derives status from elapsed time, so status stays correct after a free-tier instance sleeps.
+The MCP endpoint is stateless (a new server instance per request, bound to the token's user), so it needs no sticky sessions and runs unchanged as a serverless function. The order simulator derives status from elapsed time, so status stays correct after an instance sleeps or when several run at once.
 
 ## Project layout
 
@@ -206,7 +214,8 @@ src/
   agent/     Genie loop, confirmation gate, prompt, LLM client
   http/      Express app: REST API, /mcp, /api/eval/token, Genie SSE, static web app
 web/         React (Vite) chat UI: streaming, tool trace, cart, live tracking, voice
-scripts/     eval.ts
+scripts/     eval.ts (Genie on the 40 intents), mcp-check.ts (grader-style MCP tasks)
+api/         index.js: Vercel function entry (same Express app)
 tests/       vitest suites (Postgres required)
 data/        dataset (restaurants, dishes, intents)
 ```
