@@ -10,6 +10,16 @@ export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
   ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
   max: 10,
+  // Hosted Postgres (Neon) drops idle connections; recycle ours first and keep live ones warm.
+  idleTimeoutMillis: 30_000,
+  keepAlive: true,
+});
+
+// An idle client whose connection the server closed (ECONNRESET) emits 'error' on the pool. Without a
+// listener Node treats it as unhandled and the whole process exits. The pool discards that client and
+// opens a new one on the next query, so logging is enough.
+pool.on('error', (err) => {
+  console.warn(`postgres: idle connection dropped (${(err as any).code ?? err.message}); it will be replaced`);
 });
 
 export type Db = pg.Pool | pg.PoolClient;

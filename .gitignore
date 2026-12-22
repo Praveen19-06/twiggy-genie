@@ -6,3 +6,7 @@ evals/runs/*.json
 !evals/runs/before.json
 !evals/runs/after.json
 !evals/runs/run2-daily-quota.json
+
+# Claude Code local state
+.claude/scheduled_tasks.lock
+.claude/settings.local.json

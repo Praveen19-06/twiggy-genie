@@ -242,7 +242,7 @@ export async function genieChat(o: GenieOptions): Promise<GenieResult> {
     conversation_id: conv.id, text: finalText, tool_calls: traces, llm_calls: llmCalls, usage, cost_usd: costUsd(usage),
     latency_ms: Date.now() - t0, placed_order_id: placed, blocked_place_attempts: blocked, state,
   };
-  emit('done', { conversation_id: conv.id, tool_calls: traces.length, llm_calls: llmCalls, usage, cost_usd: result.cost_usd, latency_ms: result.latency_ms, pending_preview: state.pending ?? null });
+  emit('done', { conversation_id: conv.id, model: llm.model, tool_calls: traces.length, llm_calls: llmCalls, usage, cost_usd: result.cost_usd, latency_ms: result.latency_ms, pending_preview: state.pending ?? null });
   return result;
 }
 

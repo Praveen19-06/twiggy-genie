@@ -155,14 +155,17 @@ createdb twiggy_test        # or set TEST_DATABASE_URL (in .env or the shell); n
 npm test
 ```
 
-There are 67 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate and budget memory, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries). CI runs them on every push (`.github/workflows/ci.yml`).
+There are 70 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate and budget memory, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
 
 ## Deploy
 
 Any Docker host works. With Render + Neon:
 1. Create a Neon Postgres database and copy its connection string.
-2. Create a new Render Blueprint from this repo (`render.yaml`). Set `DATABASE_URL`, `LLM_API_KEY` and `PUBLIC_BASE_URL` (the Render URL).
+2. Create a new Render Blueprint from this repo (`render.yaml`). Set `DATABASE_URL` and `LLM_API_KEY`. `PUBLIC_BASE_URL` is optional on Render: it defaults to the service's own URL.
 3. On boot the app migrates and seeds the database itself.
+4. Render's free plan sleeps after 15 minutes without traffic, and the first request after that takes up to a minute. While the service is being graded, keep it awake with an uptime monitor that calls `https://<host>/health` every 10 minutes (UptimeRobot or cron-job.org, both free), or use a paid instance.
+
+On Gemini's free tier each model has its own daily request quota. When `LLM_MODEL` runs out, Genie switches to the next model in `LLM_FALLBACK_MODELS` until it resets; if every model is out, users see a short "try again later" message instead of a provider error. The MCP server and the Commerce API don't use the LLM at all, so quotas never affect them.
 
 The MCP endpoint is stateless (a new server instance per request, bound to the token's user), so it needs no sticky sessions. The order simulator derives status from elapsed time, so status stays correct after a free-tier instance sleeps.
 

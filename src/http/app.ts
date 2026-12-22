@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { LlmUnavailableError } from '../agent/llm.js';
 import cors from 'cors';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -119,7 +120,11 @@ export function createApp() {
     try {
       await genieChat({ user: req.user!, token, conversationId: req.body?.conversation_id, message, emit: send });
     } catch (e) {
-      send('error', { message: e instanceof Error ? e.message : String(e) });
+      // Never show raw provider errors (JSON, quota ids) to users; log them for us instead.
+      console.error('genie chat failed:', e instanceof Error ? e.message : e);
+      const friendly = e instanceof LlmUnavailableError ? e.message
+        : 'Genie could not reach its AI model just now. Please try again in a minute. Your cart and orders are safe.';
+      send('error', { message: friendly, code: e instanceof LlmUnavailableError ? 'LLM_UNAVAILABLE' : 'LLM_ERROR' });
     }
     res.end();
   }));

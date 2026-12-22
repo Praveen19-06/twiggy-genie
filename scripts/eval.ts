@@ -139,8 +139,9 @@ async function runIntent(intent: Intent) {
   const latency = turns.reduce((s, t) => s + t.latency_ms, 0);
   const cost = turns.reduce((s, t) => s + (t.done?.cost_usd ?? 0), 0);
   const tokens = turns.reduce((s, t) => s + (t.done?.usage?.input_tokens ?? 0) + (t.done?.usage?.output_tokens ?? 0), 0);
+  const models = [...new Set(turns.map((t) => t.done?.model).filter(Boolean))];
   return { id: intent.id, text: intent.text, profile: intent.profile, expect: e, success, checks, violations, errors, turns: turns.length, tool_calls: toolCalls,
-    latency_ms: latency, avg_turn_latency_ms: Math.round(latency / turns.length), cost_usd: cost, tokens,
+    latency_ms: latency, avg_turn_latency_ms: Math.round(latency / turns.length), cost_usd: cost, tokens, models,
     order: order ? { total: order.total, items: order.items.map((i: any) => `${i.quantity}× ${i.name}`), restaurant: order.restaurant.name } : null,
     transcript: turns.map((t) => ({ user: t.user, genie: t.text, tools: t.tools.map((x) => `${x.name}${x.blocked ? ' [BLOCKED]' : x.ok ? '' : ' [ERR]'}: ${x.summary}`), error: t.error })) };
 }
@@ -176,6 +177,7 @@ async function main() {
   const avg = (k: string) => results.reduce((s, r) => s + (r[k] ?? 0), 0) / n;
   const summary = {
     run_at: new Date().toISOString(), base: BASE, intents: n,
+    models: [...new Set(results.flatMap((r) => r.models ?? []))],
     task_success_rate: ok / n, passed: ok,
     constraint_violations: viol, intents_with_violations: withViol, intents_with_errors: errored,
     avg_tool_calls: avg('tool_calls'), avg_turns: avg('turns'),
@@ -200,6 +202,7 @@ function writeReport(summary: any, results: any[], BASE: string, stamp: string) 
     `Run: ${summary.run_at} against \`${BASE}\``, '',
     '| Metric | Value |', '|---|---|',
     `| Intents run | ${n} |`,
+    ...(summary.models?.length ? [`| Model | ${summary.models.join(', ')} |`] : []),
     `| Task success | ${ok}/${n} (${((ok / n) * 100).toFixed(1)}%) |`,
     `| Constraint violations | ${viol} (in ${withViol} intents) |`,
     `| Intents with errors (e.g. LLM rate limit) | ${errored} |`,

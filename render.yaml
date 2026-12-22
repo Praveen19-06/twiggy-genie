@@ -8,6 +8,7 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
+      # Optional: defaults to Render's own URL (RENDER_EXTERNAL_URL). Set it only for a custom domain.
       - key: PUBLIC_BASE_URL
         sync: false
       - key: LLM_BASE_URL
@@ -16,5 +17,11 @@ services:
         value: gemini-3.5-flash-lite
       - key: LLM_API_KEY
         sync: false
+      # Used in order when the main model's daily quota runs out.
+      - key: LLM_FALLBACK_MODELS
+        value: gemini-3.1-flash-lite,gemini-3.5-flash
+      # The graders call POST /api/eval/token: keep it on.
+      - key: EVAL_TOKEN_ENABLED
+        value: "true"
       - key: SIM_STEP_SECONDS
         value: "20"

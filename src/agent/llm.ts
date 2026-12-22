@@ -19,12 +19,62 @@ export interface LlmClient {
 
 const estimate = (s: string) => Math.ceil(s.length / 4);
 
-/** Works with any OpenAI-compatible endpoint (Gemini, Groq, OpenRouter, OpenAI). */
+/** Thrown when every configured model is out of quota or unavailable. The message is safe to show users. */
+export class LlmUnavailableError extends Error {
+  constructor(public retryAfterS: number | null) {
+    const when = retryAfterS ? ` Please try again in about ${retryAfterS >= 3600 ? Math.round(retryAfterS / 3600) + ' hour(s)' : Math.max(1, Math.round(retryAfterS / 60)) + ' minute(s)'}.` : ' Please try again later.';
+    super(`Genie's AI model has reached its usage limit for now.${when} Your cart and orders are safe.`);
+    this.name = 'LlmUnavailableError';
+  }
+}
+
+/**
+ * Models that are out of daily quota (or don't exist for this key), with the time they can be tried again.
+ * Shared by all requests in the process, so one exhausted model isn't retried on every message.
+ */
+const unavailableUntil = new Map<string, number>();
+
+function retryAfterSeconds(msg: string): number | null {
+  const m = /"retryDelay":\s*"(\d+)s"/.exec(msg) ?? /retry in (?:(\d+)h)?(?:(\d+)m)?([\d.]+)s/i.exec(msg);
+  if (!m) return null;
+  if (m.length === 2) return Number(m[1]);
+  return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
+}
+
+/**
+ * Works with any OpenAI-compatible endpoint (Gemini, Groq, OpenRouter, OpenAI). When the main model's daily quota
+ * runs out (or it is not offered to this key), the next model in LLM_FALLBACK_MODELS is used until it resets.
+ */
 export class OpenAICompatLlm implements LlmClient {
   private client: OpenAI;
-  constructor(public model = config.llm.model, apiKey = config.llm.apiKey, baseURL = config.llm.baseUrl) {
+  private models: string[];
+  constructor(public model = config.llm.model, apiKey = config.llm.apiKey, baseURL = config.llm.baseUrl, fallbacks: string[] = config.llm.fallbackModels) {
     if (!apiKey) throw new Error('LLM_API_KEY is not set. Add it to .env (see .env.example).');
     this.client = new OpenAI({ apiKey, baseURL, maxRetries: 2, timeout: 60_000 });
+    this.models = [...new Set([model, ...fallbacks])];
+  }
+
+  /** Opens the stream on the first model that is available, falling back on daily-quota / not-found errors. */
+  private async openAny(body: any) {
+    let soonest: number | null = null;
+    for (const m of this.models) {
+      const until = unavailableUntil.get(m);
+      if (until && until > Date.now()) { soonest = Math.min(soonest ?? until, until); continue; }
+      try {
+        const stream = await this.open({ ...body, model: m });
+        this.model = m;
+        return stream;
+      } catch (e: any) {
+        const msg = JSON.stringify(e?.error ?? '') + String(e?.message ?? '');
+        const daily = e?.status === 429 && /PerDay/i.test(msg);
+        if (!daily && e?.status !== 404) throw e;
+        const until = Date.now() + (daily ? (retryAfterSeconds(msg) ?? 3600) : 24 * 3600) * 1000;
+        unavailableUntil.set(m, until);
+        console.warn(`llm: ${m} unavailable (${daily ? 'daily quota' : 'not found'}); trying the next model`);
+        soonest = Math.min(soonest ?? until, until);
+      }
+    }
+    throw new LlmUnavailableError(soonest ? Math.ceil((soonest - Date.now()) / 1000) : null);
   }
 
   /**
@@ -48,8 +98,8 @@ export class OpenAICompatLlm implements LlmClient {
   }
 
   async turn(messages: ChatMessage[], tools: ToolSpec[], onText: (d: string) => void): Promise<LlmTurn> {
-    const stream = (await this.open({
-      model: this.model, messages, tools, tool_choice: 'auto', temperature: 0.2,
+    const stream = (await this.openAny({
+      messages, tools, tool_choice: 'auto', temperature: 0.2,
       stream: true, stream_options: { include_usage: true },
     })) as unknown as AsyncIterable<any>;
     let text = '';
@@ -84,6 +134,9 @@ export class OpenAICompatLlm implements LlmClient {
     };
   }
 }
+
+/** For tests. */
+export function resetModelAvailability() { unavailableUntil.clear(); }
 
 export function costUsd(u: { input_tokens: number; output_tokens: number }) {
   return (u.input_tokens * config.llm.priceInPerM + u.output_tokens * config.llm.priceOutPerM) / 1e6;
