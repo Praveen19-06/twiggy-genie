@@ -143,8 +143,33 @@ Results are written to `evals/results.md`, with full transcripts in `evals/runs/
 
 ### Results
 
-<!-- Paste the summary table from evals/results.md after running `npm run eval`. Do not edit the numbers. -->
-_Not run yet. Run `npm run eval` and paste the summary from `evals/results.md` here._
+All 40 intents, one model (`gemini-3.5-flash-lite`, fallbacks off), concurrency 1. "Before" is the first clean run; "after" is the same suite after the fixes described in [WALKTHROUGH.md](WALKTHROUGH.md) section 3. Numbers are copied unchanged from the generated reports.
+
+| Metric | Before (`evals/runs/before.json`) | After (`evals/runs/after.json`) |
+|---|---|---|
+| Task success | 38/40 (95.0%) | 39/40 (97.5%) |
+| Constraint violations | 1 (in 1 intent, #34) | 0 (in 0 intents) |
+| Intents with errors | 0 | 0 |
+| Avg tool calls per task | 5.0 | 5.3 |
+| Avg turns per task | 2.3 | 2.4 |
+| Avg latency per task | 28.2 s | 31.6 s (per turn 13.2 s) |
+| Cost | $0.4235 total | $0.4499 total, $0.01125 per task (~35160 tokens) |
+
+After-run summary (from [evals/results.md](evals/results.md)):
+
+| Metric | Value |
+|---|---|
+| Intents run | 40 |
+| Model | gemini-3.5-flash-lite |
+| Task success | 39/40 (97.5%) |
+| Constraint violations | 0 (in 0 intents) |
+| Intents with errors (e.g. LLM rate limit) | 0 |
+| Avg tool calls per task | 5.3 |
+| Avg turns per task | 2.4 |
+| Avg latency per task | 31.6 s (per turn 13.2 s) |
+| Cost | $0.4499 total, $0.01125 per task (~35160 tokens) |
+
+The one remaining failure, #34 ("a dessert under 150", veg, tree-nut allergy, Hyderabad), is a correct refusal: the cheapest dish in Hyderabad is ₹184, so no order under ₹150 exists. The model tried to add the ₹184 dish anyway on "you pick", and the server refused it with `BUDGET_EXCEEDED`. The grader still counts it as a failure (`order_completed: false`). We left the grader alone rather than special-case it.
 
 ---
 
