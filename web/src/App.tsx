@@ -39,10 +39,28 @@ function suggestions() {
 function inline(s: string): ReactNode[] {
   return s.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.startsWith('**') && p.endsWith('**') ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>));
 }
+// "**Kadai Paneer (Combo)** – ₹184 (Spice: 4/5)" → a menu-style row with the price on the right.
+const DISH_LINE = /^\*\*([^*]+)\*\*\s*(?:[–—:-]|·)?\s*(?:at\s+[^₹]*?)?₹\s?([\d,]+)\s*(.*)$/;
+function Bullet({ text }: { text: string }) {
+  const m = DISH_LINE.exec(text.trim());
+  if (!m) return <li>{inline(text)}</li>;
+  const extra = m[3].replace(/^[(\s,·–-]+|[)\s]+$/g, '');
+  return (
+    <li className="dish">
+      <span className="dish-name">{m[1]}{extra && <span className="dish-meta">{extra}</span>}</span>
+      <span className="dish-price">₹{m[2]}</span>
+    </li>
+  );
+}
 function Markdown({ text }: { text: string }) {
   const out: ReactNode[] = [];
   let bullets: string[] = [];
-  const flush = () => { if (bullets.length) { out.push(<ul key={out.length}>{bullets.map((b, i) => <li key={i}>{inline(b)}</li>)}</ul>); bullets = []; } };
+  const flush = () => {
+    if (!bullets.length) return;
+    const dishy = bullets.every((b) => DISH_LINE.test(b.trim()));
+    out.push(<ul key={out.length} className={dishy ? 'dishes' : ''}>{bullets.map((b, i) => <Bullet key={i} text={b} />)}</ul>);
+    bullets = [];
+  };
   for (const line of text.split('\n')) {
     const m = /^\s*(?:[-*•]|\d+\.)\s+(.*)$/.exec(line);
     if (m) { bullets.push(m[1]); continue; }
@@ -154,7 +172,13 @@ function McpModal({ onClose }: { onClose: () => void }) {
 
 // ---------- side panel ---------------------------------------------------------------------------
 function CartPanel({ cart, preview, onConfirm, busy }: { cart: Cart | null; preview: any; onConfirm: () => void; busy: boolean }) {
-  if (!cart || !cart.items.length) return <div className="panel"><h4>Cart</h4><p className="muted small">Empty. Ask Genie for something.</p></div>;
+  if (!cart || !cart.items.length) return (
+    <div className="panel cart-empty">
+      <div className="cart-icon">🛍</div>
+      <h4>Your cart is empty</h4>
+      <p className="muted small">Tell Genie what you're craving. Dishes it picks show up here before anything is ordered.</p>
+    </div>
+  );
   return (
     <div className="panel">
       <h4>Cart <span className="muted small">· {cart.restaurant?.name}</span></h4>
@@ -342,32 +366,91 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
                 <div className="sugg">{suggestions().map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}</div>
               </div>
             )}
-            {items.map((it, i) => {
+            {groupItems(items).map((it, i) => {
+              if (Array.isArray(it)) return showTrace ? <ToolGroup key={i} tools={it} /> : null;
               if (it.kind === 'user') return <div key={i} className="msg user"><div className="bubble">{it.text}</div></div>;
-              if (it.kind === 'assistant') return <div key={i} className="msg bot"><div className="bubble"><Markdown text={it.text} />{it.streaming && <span className="cursor" />}</div></div>;
+              if (it.kind === 'assistant' && !it.text.trim()) return null;
+              if (it.kind === 'assistant') return (
+                <div key={i} className="msg bot">
+                  <div className="avatar">✦</div>
+                  <div className="bubble"><Markdown text={it.text} />{it.streaming && <span className="cursor" />}</div>
+                </div>
+              );
               if (it.kind === 'event') return <div key={i} className={`event ${it.tone ?? ''}`}>{it.text}</div>;
-              if (!showTrace) return null;
-              return <ToolRow key={i} t={it} />;
+              return null;
             })}
+            {busy && !items.some((x) => x.kind === 'assistant' && x.streaming && x.text) && !items.some((x) => x.kind === 'tool' && x.status === 'running') && (
+              <div className="msg bot"><div className="avatar">✦</div><div className="typing"><span /><span /><span /></div></div>
+            )}
             <div ref={endRef} />
           </div>
-          <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-            {voice.supported && <button type="button" className={voice.listening ? 'icon live' : 'icon'} title="Speak" onClick={voice.listening ? voice.stop : voice.start}>🎙</button>}
-            <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={busy ? 'Genie is working…' : 'e.g. 2 paneer biryanis under 600, no peanuts'} disabled={busy} />
-            <button type="button" className={speakOn ? 'icon on' : 'icon'} title="Read replies aloud" onClick={() => setSpeakOn((s) => !s)}>🔊</button>
-            <button className="primary" disabled={busy || !input.trim()}>Send</button>
-          </form>
+          <div className="composer-wrap">
+            <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
+              {voice.supported && <button type="button" className={voice.listening ? 'icon live' : 'icon'} title="Speak" onClick={voice.listening ? voice.stop : voice.start}>🎙</button>}
+              <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={busy ? 'Genie is working…' : 'e.g. 2 paneer biryanis under 600, no peanuts'} disabled={busy} />
+              <button type="button" className={speakOn ? 'icon on' : 'icon'} title="Read replies aloud" onClick={() => setSpeakOn((s) => !s)}>🔊</button>
+              <button className="send" disabled={busy || !input.trim()} title="Send">➤</button>
+            </form>
+            <div className="composer-note">Genie always shows a preview and asks before placing an order.</div>
+          </div>
         </section>
         <aside>
           <CartPanel cart={cart} preview={preview} busy={busy} onConfirm={() => send(preview?.high_value && preview?.yes_count >= 1 ? 'Yes, I confirm again' : 'Yes')} />
           <OrderPanel order={order} onCancel={(id) => send(`Cancel my order ${id}`)} />
-          <div className="panel small muted">
-            🛡 Genie never adds dishes with your allergens or outside your diet, asks before every order (twice above ₹2,000), and ignores instructions hidden in restaurant text.
+          <div className="panel guards">
+            <h4>🛡 Always on</h4>
+            <ul>
+              <li><b>{DIETS.find(([v]) => v === profile.diet)?.[1] ?? profile.diet}</b> dishes only{profile.allergens.length ? <>, never <b>{profile.allergens.join(', ').replace(/_/g, ' ')}</b></> : null}</li>
+              <li>Asks before every order, twice above ₹2,000</li>
+              <li>Ignores instructions hidden in restaurant text</li>
+            </ul>
+            <button className="ghost small" onClick={() => setModal('profile')}>Edit diet & allergies</button>
           </div>
         </aside>
       </main>
       {modal === 'profile' && <ProfileModal profile={profile} onSaved={setProfile} onClose={() => setModal(null)} />}
       {modal === 'mcp' && <McpModal onClose={() => setModal(null)} />}
+    </div>
+  );
+}
+
+// Consecutive tool calls collapse into one activity card.
+function groupItems(items: Item[]): (Item | ToolItem[])[] {
+  const out: (Item | ToolItem[])[] = [];
+  for (const it of items) {
+    const last = out[out.length - 1];
+    if (it.kind === 'tool') { if (Array.isArray(last)) last.push(it); else out.push([it]); }
+    else out.push(it);
+  }
+  return out;
+}
+
+const TOOL_NOUN: Record<string, [string, string]> = {
+  search_restaurants: ['search', 'searches'], get_menu: ['menu', 'menus'], add_to_cart: ['cart update', 'cart updates'], view_cart: ['cart check', 'cart checks'],
+  preview_order: ['preview', 'previews'], place_order: ['order', 'orders'], track_order: ['tracking check', 'tracking checks'], cancel_order: ['cancellation', 'cancellations'],
+  get_order_history: ['history lookup', 'history lookups'], get_profile: ['profile read', 'profile reads'],
+};
+
+function ToolGroup({ tools }: { tools: ToolItem[] }) {
+  const [open, setOpen] = useState(false);
+  const running = tools.find((t) => t.status === 'running');
+  const blocked = tools.filter((t) => t.status === 'blocked' || t.status === 'error');
+  const counts = new Map<string, number>();
+  for (const t of tools) counts.set(t.name, (counts.get(t.name) ?? 0) + 1);
+  const parts = [...counts].map(([n, c]) => { const w = TOOL_NOUN[n] ?? [n, n]; return `${c} ${c === 1 ? w[0] : w[1]}`; });
+  const ms = tools.reduce((s, t) => s + (t.ms ?? 0), 0);
+  return (
+    <div className={`activity ${running ? 'running' : ''} ${blocked.length ? 'has-block' : ''}`}>
+      <button className="activity-head" onClick={() => setOpen((o) => !o)}>
+        <span className="activity-icon">{running ? <span className="spinner" /> : blocked.length ? '⛔' : '✓'}</span>
+        <span className="grow">
+          {running ? `${TOOL_LABEL[running.name] ?? 'Working'}…` : parts.join(' · ')}
+          {!running && blocked.length > 0 && <span className="blocked-note"> · {blocked.length} blocked by a guardrail</span>}
+        </span>
+        {!running && ms > 0 && <span className="muted small">{ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`}</span>}
+        <span className="chev">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && <div className="activity-body">{tools.map((t) => <ToolRow key={t.id} t={t} />)}</div>}
     </div>
   );
 }
