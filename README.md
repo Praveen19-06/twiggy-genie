@@ -131,6 +131,8 @@ Errors come back as `isError: true` with a stable code: `ALLERGEN_CONFLICT`, `DI
 npm start                                   # in one terminal, with LLM_API_KEY set
 npm run eval                                # all 40 intents; or: npm run eval -- --limit 25 --concurrency 2
 npm run eval -- --base https://<host>       # against the deployment
+npm run mcp:check                           # 20 grader-style ordering tasks through /mcp only, plus an output-schema sweep of all 120 menus
+npm run mcp:check -- https://<host>         # the same against the deployment
 ```
 
 For each intent the script creates a fresh user with the intent's profile, talks to Genie over the same streaming endpoint as the web app, and plays a simple simulated user: it says "yes" to a preview, says "yes" again when asked for a second confirmation, and says "you pick" if Genie asks a question on a task that isn't ambiguous. It then grades the result against the user's **actual orders and cart in the database**, not against what the model says.
@@ -180,7 +182,7 @@ createdb twiggy_test        # or set TEST_DATABASE_URL (in .env or the shell); n
 npm test
 ```
 
-There are 70 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate and budget memory, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
+There are 71 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate and budget memory, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
 
 ## Deploy
 

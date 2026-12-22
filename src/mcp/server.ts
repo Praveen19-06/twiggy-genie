@@ -40,7 +40,15 @@ const OrderOut = z.object({
   eta_minutes: z.number(), eta_remaining_minutes: z.number(), delivery_address: z.string(), placed_at: z.string(),
   status_history: z.array(z.object({ status: z.string(), at: z.string() })), cancellable: z.boolean(),
 });
-const allergenList = z.array(z.string()).optional().describe('Extra allergens to avoid for this request, on top of the profile (e.g. ["peanut"]). Canonical tags: dairy, gluten, soy, peanut, tree_nut, egg, shellfish.');
+// Inputs are lenient about types a client (or an LLM) may send as strings: "2" -> 2, "true" -> true, "peanut" -> ["peanut"].
+// The advertised JSON Schema is unchanged; this only widens what the server accepts.
+const toNum = (v: unknown) => (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v)) ? Number(v) : v);
+const toBool = (v: unknown) => (v === 'true' ? true : v === 'false' ? false : v);
+const toList = (v: unknown) => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : v);
+const int = (min: number, max: number) => z.preprocess(toNum, z.number().int().min(min).max(max));
+const money = () => z.preprocess(toNum, z.number().positive().transform((n) => Math.max(1, Math.floor(n)))); // rupees; round a budget down, never up
+const flag = () => z.preprocess(toBool, z.boolean());
+const allergenList = z.preprocess(toList, z.array(z.string())).optional().describe('Extra allergens to avoid for this request, on top of the profile (e.g. ["peanut"]). Canonical tags: dairy, gluten, soy, peanut, tree_nut, egg, shellfish.');
 const dietArg = z.enum(['veg', 'jain', 'eggetarian', 'nonveg']).optional().describe('Diet for this request. Can only make the profile stricter, never looser.');
 
 function ok<T extends object>(data: T) {
@@ -74,14 +82,14 @@ export function buildMcpServer(user: User) {
       query: z.string().optional().describe('Dish or restaurant words, e.g. "paneer", "biryani", "dosa".'),
       cuisine: z.string().optional().describe('South Indian, North Indian, Chinese, Biryani, Street Food, Healthy, Seafood or Desserts.'),
       city: z.string().optional().describe("Defaults to the user's city."),
-      veg_only: z.boolean().optional(), diet: dietArg,
-      max_price: z.number().int().positive().optional().describe('Maximum price of a single dish in rupees.'),
-      min_rating: z.number().min(0).max(5).optional(),
-      max_eta_minutes: z.number().int().positive().optional().describe('Only dishes that can arrive within this many minutes.'),
-      min_spice: z.number().int().min(0).max(5).optional(), max_spice: z.number().int().min(0).max(5).optional(),
+      veg_only: flag().optional(), diet: dietArg,
+      max_price: money().optional().describe('Maximum price of a single dish in rupees.'),
+      min_rating: z.preprocess(toNum, z.number().min(0).max(5)).optional(),
+      max_eta_minutes: int(1, 1000).optional().describe('Only dishes that can arrive within this many minutes.'),
+      min_spice: int(0, 5).optional(), max_spice: int(0, 5).optional(),
       avoid_allergens: allergenList,
       sort_by: z.enum(['relevance', 'rating', 'eta', 'price', 'distance']).optional(),
-      limit: z.number().int().min(1).max(20).optional(),
+      limit: int(1, 20).optional(),
     },
     outputSchema: {
       city: z.string(), applied_constraints: Constraints, total_matches: z.number(),
@@ -100,10 +108,10 @@ export function buildMcpServer(user: User) {
     description: "A restaurant's menu with price, spice level (0-5), veg type, allergens and delivery ETA for each dish. Dishes unsafe for the user are hidden unless include_unsafe=true (then each has safe_for_you=false and blocked_reasons).",
     inputSchema: {
       restaurant_id: z.string().describe('e.g. "R001"'),
-      query: z.string().optional(), max_price: z.number().int().positive().optional(),
-      min_spice: z.number().int().min(0).max(5).optional(), max_spice: z.number().int().min(0).max(5).optional(),
+      query: z.string().optional(), max_price: money().optional(),
+      min_spice: int(0, 5).optional(), max_spice: int(0, 5).optional(),
       avoid_allergens: allergenList, diet: dietArg,
-      include_unsafe: z.boolean().optional().describe('Also list dishes the user cannot order, with the reason. They still cannot be added to the cart.'),
+      include_unsafe: flag().optional().describe('Also list dishes the user cannot order, with the reason. They still cannot be added to the cart.'),
     },
     outputSchema: { restaurant: RestaurantOut, applied_constraints: Constraints, dishes: z.array(DishOut), hidden_unsafe_count: z.number(), note: z.string() },
     annotations: { readOnlyHint: true },
@@ -114,11 +122,11 @@ export function buildMcpServer(user: User) {
     description: "Add a dish to the user's cart (mode \"add\", default), or set its exact quantity (mode \"set\"; quantity 0 removes it). The server rejects dishes with the user's allergens, dishes that break their diet, dishes from closed restaurants, and carts above max_total. A cart holds one restaurant; pass replace_cart=true only after the user agrees to drop the current cart. For 'make it two' use mode \"set\" with quantity 2.",
     inputSchema: {
       dish_id: z.string().describe('e.g. "D0001"'),
-      quantity: z.number().int().min(0).max(50).optional().describe('Default 1.'),
+      quantity: int(0, 50).optional().describe('Default 1.'),
       mode: z.enum(['add', 'set']).optional(),
-      replace_cart: z.boolean().optional(),
+      replace_cart: flag().optional(),
       avoid_allergens: allergenList, diet: dietArg,
-      max_total: z.number().int().positive().optional().describe('The user\'s budget for this order in rupees, if they stated one ("under 300"). Remembered for this cart.'),
+      max_total: money().optional().describe('The user\'s budget for this order in rupees, if they stated one ("under 300"). Remembered for this cart.'),
     },
     outputSchema: CartOut.shape,
     annotations: { readOnlyHint: false, idempotentHint: false },
@@ -135,7 +143,7 @@ export function buildMcpServer(user: User) {
   server.registerTool('preview_order', {
     title: 'Preview order',
     description: `Validate the cart and get an order preview with a confirmation_id (expires in ${Math.round(config.confirmationTtlSeconds / 60)} minutes). This does NOT place the order. Show the preview to the user and wait for an explicit yes before calling place_order. Any cart change invalidates the confirmation_id.`,
-    inputSchema: { max_total: z.number().int().positive().optional().describe('Fail if the total is above this budget.') },
+    inputSchema: { max_total: money().optional().describe('Fail if the total is above this budget.') },
     outputSchema: {
       confirmation_id: z.string(), expires_at: z.string(), restaurant: z.object({ id: z.string(), name: z.string() }),
       items: z.array(CartLine), total: z.number(), currency: z.literal('INR'), eta_minutes: z.number(), delivery_address: z.string(),
@@ -149,7 +157,7 @@ export function buildMcpServer(user: User) {
     description: `Place the order. Requires a valid, unexpired, unused confirmation_id from preview_order for the current cart. Call ONLY after the user has seen the preview and explicitly said yes. For totals above ₹${config.highValueThreshold}, also set high_value_reconfirmed=true, and only after the user confirmed a second time. The delivery address is always the profile address.`,
     inputSchema: {
       confirmation_id: z.string().describe('From preview_order.'),
-      high_value_reconfirmed: z.boolean().optional().describe(`True only if the user confirmed twice for an order above ₹${config.highValueThreshold}.`),
+      high_value_reconfirmed: flag().optional().describe(`True only if the user confirmed twice for an order above ₹${config.highValueThreshold}.`),
     },
     outputSchema: OrderOut.shape,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },

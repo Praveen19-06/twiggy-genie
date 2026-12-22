@@ -82,4 +82,16 @@ describe('MCP server', () => {
     expect(s.data.restaurants.some((r: any) => r.description_flagged)).toBe(true);
     await c.close();
   });
+
+  it('accepts numbers and flags sent as strings, and rounds a budget down', async () => {
+    const c = await connect(await evalToken(srv.base, { diet: 'nonveg' }));
+    const a = await call(c, 'add_to_cart', { dish_id: 'D0001', quantity: '2', mode: 'set', replace_cart: 'true' });
+    expect(a.isError).toBe(false);
+    expect(a.data.items[0].quantity).toBe(2);
+    const price = a.data.items[0].unit_price;
+    const over = await call(c, 'add_to_cart', { dish_id: 'D0001', quantity: 2, mode: 'set', max_total: String(2 * price - 0.5) });
+    expect(over.isError).toBe(true);
+    expect(over.data.error.code).toBe('BUDGET_EXCEEDED');
+    await c.close();
+  });
 });
