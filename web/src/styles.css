@@ -40,7 +40,7 @@ main { flex: 1; display: grid; grid-template-columns: 1fr 320px; min-height: 0; 
 aside { border-left: 1px solid var(--line); background: #f8f3ec; padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
 .chat { display: flex; flex-direction: column; min-height: 0; }
 .messages { flex: 1; overflow-y: auto; padding: 28px max(24px, calc((100% - 760px) / 2)) 8px; display: flex; flex-direction: column; gap: 12px; }
-.empty { margin: auto; text-align: center; max-width: 560px; } .empty h2 { margin: 0 0 6px; }
+.empty { margin: auto; order: 1; text-align: center; max-width: 560px; } .empty h2 { margin: 0 0 6px; }
 .sugg { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
 
 .msg { display: flex; gap: 10px; align-items: flex-start; animation: rise .18s ease-out; } .msg.user { justify-content: flex-end; }
@@ -122,3 +122,19 @@ code.block, pre.block { display: block; background: var(--bg); padding: 10px; bo
   .activity { margin-left: 0; max-width: 100%; } .bubble, .msg.bot .bubble { max-width: 88%; }
   main { grid-template-columns: 1fr; } aside { display: none; } .head-actions .ghost:not(:last-child) { display: none; } .profile-chip .muted { display: none; }
 }
+
+/* diet switcher in the header */
+.diet-switch { position: relative; }
+.diet-btn { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600;
+  border: 1.5px solid #cfe9d5; background: #f0faf2; color: #2b7a3b; }
+.diet-btn:hover { border-color: #9fd3ab; }
+.diet-btn.nonveg { border-color: #f1d2c3; background: #fdf1ea; color: #8b3a1a; } .diet-btn.nonveg:hover { border-color: #e4ae94; }
+.diet-btn.eggetarian { border-color: #f2e2a8; background: #fdf8e6; color: #8a6a00; }
+.diet-btn .chev { font-size: 10px; opacity: .7; }
+.diet-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; width: 280px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 14px; box-shadow: 0 12px 32px rgba(60, 30, 0, .14); padding: 6px; animation: rise .12s ease-out; }
+.diet-menu-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 8px 10px 6px; }
+.diet-opt { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; text-align: left; }
+.diet-opt:hover { background: var(--bg); } .diet-opt.on { background: var(--brand-soft); }
+.diet-opt b { display: block; font-size: 14px; } .diet-opt small { display: block; color: var(--muted); font-size: 12px; }
+.diet-icon { font-size: 18px; width: 24px; text-align: center; } .tick { color: var(--brand); font-weight: 700; }

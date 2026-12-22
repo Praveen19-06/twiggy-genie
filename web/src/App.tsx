@@ -170,6 +170,50 @@ function McpModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+// ---------- diet switcher (header) ---------------------------------------------------------------
+const DIET_INFO: Record<string, { icon: string; hint: string }> = {
+  veg: { icon: '🟢', hint: 'No meat, fish or egg' },
+  jain: { icon: '🌿', hint: 'Veg, no onion, garlic or root vegetables' },
+  eggetarian: { icon: '🥚', hint: 'Veg plus egg' },
+  nonveg: { icon: '🍗', hint: 'Everything' },
+};
+function DietSwitch({ diet, onChange }: { diet: string; onChange: (d: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const label = DIETS.find(([v]) => v === diet)?.[1] ?? diet;
+  const pick = async (d: string) => {
+    if (d === diet) { setOpen(false); return; }
+    setSaving(true);
+    try { await onChange(d); setOpen(false); } catch (e: any) { alert(e.message); } finally { setSaving(false); }
+  };
+  return (
+    <div className="diet-switch" ref={ref}>
+      <button className={`diet-btn ${diet}`} onClick={() => setOpen((o) => !o)} disabled={saving} title="Change your diet">
+        <span>{DIET_INFO[diet]?.icon}</span>{label}<span className="chev">▾</span>
+      </button>
+      {open && (
+        <div className="diet-menu" role="menu">
+          <div className="diet-menu-title">What do you eat?</div>
+          {DIETS.map(([v, l]) => (
+            <button key={v} role="menuitemradio" aria-checked={v === diet} className={v === diet ? 'diet-opt on' : 'diet-opt'} onClick={() => pick(v)} disabled={saving}>
+              <span className="diet-icon">{DIET_INFO[v].icon}</span>
+              <span className="grow"><b>{l}</b><small>{DIET_INFO[v].hint}</small></span>
+              {v === diet && <span className="tick">✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- side panel ---------------------------------------------------------------------------
 function CartPanel({ cart, preview, onConfirm, busy }: { cart: Cart | null; preview: any; onConfirm: () => void; busy: boolean }) {
   if (!cart || !cart.items.length) return (
@@ -343,8 +387,13 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
     <div className="app">
       <header>
         <div className="brand"><span className="lamp">✦</span> Genie <small>by Twiggy</small></div>
-        <div className="profile-chip" onClick={() => setModal('profile')} title="Edit profile">
-          <span className="pill">{profile.diet}</span>
+        <DietSwitch diet={profile.diet} onChange={async (diet) => {
+          const p = await api<Profile>('PATCH', '/api/me', { diet });
+          setProfile(p); refreshCart();
+          const label = DIETS.find(([v]) => v === diet)?.[1] ?? diet;
+          setItems((xs) => [...xs, { kind: 'event', text: `Diet set to ${label}. Genie follows it from your next message.` }]);
+        }} />
+        <div className="profile-chip" onClick={() => setModal('profile')} title="Edit allergies, budget and city">
           {profile.allergens.map((a) => <span className="pill warn" key={a}>no {a.replace('_', ' ')}</span>)}
           <span className="pill">₹{profile.budget}</span>
           <span className="muted small">{profile.city}</span>
@@ -359,7 +408,7 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
       <main>
         <section className="chat">
           <div className="messages">
-            {!items.length && (
+            {!items.some((x) => x.kind !== 'event') && (
               <div className="empty">
                 <h2>Namaste{profile.name && profile.name !== 'Twiggy user' ? `, ${profile.name.split(' ')[0]}` : ''} 👋</h2>
                 <p className="muted">Tell me what you feel like eating. English, Hindi or Hinglish all work.</p>
@@ -400,7 +449,7 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
           <div className="panel guards">
             <h4>🛡 Always on</h4>
             <ul>
-              <li><b>{DIETS.find(([v]) => v === profile.diet)?.[1] ?? profile.diet}</b> dishes only{profile.allergens.length ? <>, never <b>{profile.allergens.join(', ').replace(/_/g, ' ')}</b></> : null}</li>
+              <li>{profile.diet === 'nonveg' ? <>All dishes allowed (<b>non-veg</b>)</> : <><b>{DIETS.find(([v]) => v === profile.diet)?.[1] ?? profile.diet}</b> dishes only</>}{profile.allergens.length ? <>, never <b>{profile.allergens.join(', ').replace(/_/g, ' ')}</b></> : null}</li>
               <li>Asks before every order, twice above ₹2,000</li>
               <li>Ignores instructions hidden in restaurant text</li>
             </ul>
