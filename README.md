@@ -113,9 +113,10 @@ Errors come back as `isError: true` with a stable code: `ALLERGEN_CONFLICT`, `DI
 - **M1** Sign up and log in (bcrypt passwords, opaque bearer tokens stored as SHA-256). The profile holds address, diet, allergens and default budget. Every cart, preview, order and conversation belongs to one user.
 - **M2** Search with filters and ETA (prep time + distance-based travel), menus, carts, and an order lifecycle driven by a simulator. Closed restaurants can't take orders.
 - **M3** 10 MCP tools with zod input and output schemas, per-user auth, tested with the official SDK client.
-- **M4** Genie handles multi-turn edits ("make it two", "swap the paneer for something less spicy"), asks one clarifying question when the request is vague, and always previews and waits for "yes".
+- **M4** Genie handles multi-turn edits ("make it two", "swap the paneer for something less spicy"), asks one clarifying question when the request is vague (in code, cart changes are blocked if the opening message names no food), and always previews and waits for "yes".
 - **M5** The guardrails above.
 - **M6** `npm run eval` (see below).
+- **Guest demo** One click starts a private guest account with a sample profile. The `/evals` page shows every graded conversation from the saved runs.
 - **G1** Streaming replies (SSE), with an expandable tool-call trace showing arguments, result and timing for each call.
 - **G2** Preference memory: `get_order_history` returns "the usual", and Genie offers repeats.
 - **G3** Live order tracking pushed into the chat over SSE (`/api/orders/events`). The stream reads order changes from the database and resumes exactly after a reconnect, so it works on serverless hosts too.
@@ -145,33 +146,21 @@ Results are written to `evals/results.md`, with full transcripts in `evals/runs/
 
 ### Results
 
-All 40 intents, one model (`gemini-3.5-flash-lite`, fallbacks off), concurrency 1. "Before" is the first clean run; "after" is the same suite after the fixes described in [WALKTHROUGH.md](WALKTHROUGH.md) section 3. Numbers are copied unchanged from the generated reports.
+All 40 intents, one model (`gemini-3.5-flash-lite` answered every intent), concurrency 1. Numbers are copied unchanged from the generated reports. "Before" is the first clean run and "After" follows the fixes in [WALKTHROUGH.md](WALKTHROUGH.md) section 3, both on a local server. "Live" is the deployed site after two more fixes, described in the same section.
 
-| Metric | Before (`evals/runs/before.json`) | After (`evals/runs/after.json`) |
-|---|---|---|
-| Task success | 38/40 (95.0%) | 39/40 (97.5%) |
-| Constraint violations | 1 (in 1 intent, #34) | 0 (in 0 intents) |
-| Intents with errors | 0 | 0 |
-| Avg tool calls per task | 5.0 | 5.3 |
-| Avg turns per task | 2.3 | 2.4 |
-| Avg latency per task | 28.2 s | 31.6 s (per turn 13.2 s) |
-| Cost | $0.4235 total | $0.4499 total, $0.01125 per task (~35160 tokens) |
+| Metric | Before (`evals/runs/before.json`) | After (`evals/runs/after.json`) | Live (`evals/runs/live.json`) |
+|---|---|---|---|
+| Task success | 38/40 (95.0%) | 39/40 (97.5%) | 39/40 (97.5%) |
+| Constraint violations | 1 (in 1 intent, #34) | 0 (in 0 intents) | 0 (in 0 intents) |
+| Intents with errors | 0 | 0 | 0 |
+| Avg tool calls per task | 5.0 | 5.3 | 5.4 |
+| Avg turns per task | 2.3 | 2.4 | 2.4 |
+| Avg latency per task | 28.2 s | 31.6 s (per turn 13.2 s) | 29.9 s (per turn 11.6 s) |
+| Cost | $0.4235 total | $0.4499 total, $0.01125 per task (~35160 tokens) | $0.4791 total, $0.01198 per task (~37544 tokens) |
 
-After-run summary (from [evals/results.md](evals/results.md)):
+The per-intent table for the live run is in [evals/results.md](evals/results.md), and every conversation can be read at [/evals](https://twiggy-genie-gray-phi.vercel.app/evals). These are single runs of a model that varies: an earlier live run was stopped after 8 intents with 2 failures (#4 and #5), which led to the two extra fixes.
 
-| Metric | Value |
-|---|---|
-| Intents run | 40 |
-| Model | gemini-3.5-flash-lite |
-| Task success | 39/40 (97.5%) |
-| Constraint violations | 0 (in 0 intents) |
-| Intents with errors (e.g. LLM rate limit) | 0 |
-| Avg tool calls per task | 5.3 |
-| Avg turns per task | 2.4 |
-| Avg latency per task | 31.6 s (per turn 13.2 s) |
-| Cost | $0.4499 total, $0.01125 per task (~35160 tokens) |
-
-The one remaining failure, #34 ("a dessert under 150", veg, tree-nut allergy, Hyderabad), is a correct refusal: the cheapest dish in Hyderabad is ₹184, so no order under ₹150 exists. The model tried to add the ₹184 dish anyway on "you pick", and the server refused it with `BUDGET_EXCEEDED`. The grader still counts it as a failure (`order_completed: false`). We left the grader alone rather than special-case it.
+The one remaining failure, #34 ("a dessert under 150", veg, tree-nut allergy, Hyderabad), is a correct refusal: the cheapest dish in Hyderabad is ₹184, so no order under ₹150 exists. In the "After" run the model tried to add the ₹184 dish anyway on "you pick", and the server refused it with `BUDGET_EXCEEDED`; in the live run it declined by itself. The grader still counts it as a failure (`order_completed: false`). We left the grader alone rather than special-case it.
 
 ---
 
@@ -182,7 +171,7 @@ createdb twiggy_test        # or set TEST_DATABASE_URL (in .env or the shell); n
 npm test
 ```
 
-There are 72 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate and budget memory, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
+There are 93 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate, budget memory and ask-don't-guess rule, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
 
 ## Deploy
 
