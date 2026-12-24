@@ -4,7 +4,7 @@ const num = (v: string | undefined, d: number) => (v && !Number.isNaN(Number(v))
 
 export const config = {
   port: num(process.env.PORT, 3000),
-  databaseUrl: process.env.DATABASE_URL ?? 'postgres://postgres@localhost:5432/twiggy',
+  databaseUrl: (process.env.DATABASE_URL ?? 'postgres://postgres@localhost:5432/twiggy').trim(), // pasted or piped values may end in a newline
   // Render provides RENDER_EXTERNAL_URL and Vercel VERCEL_PROJECT_PRODUCTION_URL (no scheme), so PUBLIC_BASE_URL is optional there.
   publicBaseUrl: (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL
     || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '')
@@ -13,7 +13,7 @@ export const config = {
   serverless: !!process.env.VERCEL || process.env.SERVERLESS === 'true',
   llm: {
     baseUrl: process.env.LLM_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai/',
-    apiKey: process.env.LLM_API_KEY ?? '',
+    apiKey: (process.env.LLM_API_KEY ?? '').trim(),
     model: process.env.LLM_MODEL ?? 'gemini-3.5-flash-lite',
     // Used in order when the main model's daily quota runs out. Set LLM_FALLBACK_MODELS= (empty) to disable.
     fallbackModels: (process.env.LLM_FALLBACK_MODELS ?? (/googleapis/.test(process.env.LLM_BASE_URL ?? 'googleapis') ? 'gemini-3.1-flash-lite,gemini-3.5-flash' : '')).split(',').map((m) => m.trim()).filter(Boolean),

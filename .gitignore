@@ -10,3 +10,7 @@ evals/runs/*.json
 # Claude Code local state
 .claude/scheduled_tasks.lock
 .claude/settings.local.json
+
+.vercel
+.env*
+!.env.example

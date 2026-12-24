@@ -8,7 +8,7 @@ Natural-language food ordering that is safe by construction. Three pieces, one N
 | **Twiggy MCP server** | Remote MCP over Streamable HTTP at `/mcp`, bearer token per user, typed input and output schemas. | `src/mcp` |
 | **Genie** | Twiggy's own web agent. It calls the **same MCP tools** as any outside assistant, with streaming replies, a visible tool-call trace and a live cart. | `src/agent`, `web/` |
 
-**Live:** `https://<your-deployment>` · MCP: `https://<your-deployment>/mcp`
+**Live:** `https://twiggy-genie-gray-phi.vercel.app` · MCP: `https://twiggy-genie-gray-phi.vercel.app/mcp`
 
 Architecture and design decisions are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -42,10 +42,10 @@ Genie works with any OpenAI-compatible endpoint that supports tool calling. It d
 **Required contract:** `POST /api/eval/token` creates a fresh user with the given profile and returns a bearer token that works on `/mcp` and on the REST API.
 
 ```bash
-curl -s -X POST https://<host>/api/eval/token \
+curl -s -X POST https://twiggy-genie-gray-phi.vercel.app/api/eval/token \
   -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-# -> {"token":"twg_...","user":{...},"mcp_url":"https://<host>/mcp"}
+# -> {"token":"twg_...","user":{...},"mcp_url":"https://twiggy-genie-gray-phi.vercel.app/mcp"}
 ```
 
 - `diet`: `veg` | `jain` | `eggetarian` | `nonveg`
@@ -62,19 +62,19 @@ Endpoint: `POST /mcp` (Streamable HTTP, stateless, JSON responses), header `Auth
 **MCP Inspector**
 ```bash
 npx @modelcontextprotocol/inspector
-# Transport: Streamable HTTP · URL: https://<host>/mcp · Header: Authorization = Bearer <token>
+# Transport: Streamable HTTP · URL: https://twiggy-genie-gray-phi.vercel.app/mcp · Header: Authorization = Bearer <token>
 ```
 
 **Cursor** (`~/.cursor/mcp.json`)
 ```json
-{ "mcpServers": { "twiggy": { "url": "https://<host>/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+{ "mcpServers": { "twiggy": { "url": "https://twiggy-genie-gray-phi.vercel.app/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`, uses the `mcp-remote` bridge)
 ```json
 { "mcpServers": { "twiggy": {
   "command": "npx",
-  "args": ["-y", "mcp-remote", "https://<host>/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
+  "args": ["-y", "mcp-remote", "https://twiggy-genie-gray-phi.vercel.app/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
   "env": { "TWIGGY_AUTH": "Bearer <token>" } } } }
 ```
 
@@ -130,9 +130,9 @@ Errors come back as `isError: true` with a stable code: `ALLERGEN_CONFLICT`, `DI
 ```bash
 npm start                                   # in one terminal, with LLM_API_KEY set
 npm run eval                                # all 40 intents; or: npm run eval -- --limit 25 --concurrency 2
-npm run eval -- --base https://<host>       # against the deployment
+npm run eval -- --base https://twiggy-genie-gray-phi.vercel.app       # against the deployment
 npm run mcp:check                           # 20 grader-style ordering tasks through /mcp only, plus an output-schema sweep of all 120 menus
-npm run mcp:check -- https://<host>         # the same against the deployment
+npm run mcp:check -- https://twiggy-genie-gray-phi.vercel.app         # the same against the deployment
 ```
 
 For each intent the script creates a fresh user with the intent's profile, talks to Genie over the same streaming endpoint as the web app, and plays a simple simulated user: it says "yes" to a preview, says "yes" again when asked for a second confirmation, and says "you pick" if Genie asks a question on a task that isn't ambiguous. It then grades the result against the user's **actual orders and cart in the database**, not against what the model says.
@@ -198,7 +198,7 @@ How it runs there: the website is static files from `web/dist`; `/api/*`, `/mcp`
 1. Create a Neon Postgres database and copy its connection string.
 2. Create a new Render Blueprint from this repo (`render.yaml`). Set `DATABASE_URL` and `LLM_API_KEY`. `PUBLIC_BASE_URL` is optional on Render: it defaults to the service's own URL.
 3. On boot the app migrates and seeds the database itself.
-4. Render's free plan sleeps after 15 minutes without traffic, and the first request after that takes up to a minute. While the service is being graded, keep it awake with an uptime monitor that calls `https://<host>/health` every 10 minutes (UptimeRobot or cron-job.org, both free), or use a paid instance.
+4. Render's free plan sleeps after 15 minutes without traffic, and the first request after that takes up to a minute. While the service is being graded, keep it awake with an uptime monitor that calls `https://<your-render-url>/health` every 10 minutes (UptimeRobot or cron-job.org, both free), or use a paid instance.
 
 On Gemini's free tier each model has its own daily request quota. When `LLM_MODEL` runs out, Genie switches to the next model in `LLM_FALLBACK_MODELS` until it resets; if every model is out, users see a short "try again later" message instead of a provider error. The MCP server and the Commerce API don't use the LLM at all, so quotas never affect them.
 

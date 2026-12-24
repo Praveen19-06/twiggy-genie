@@ -29,7 +29,9 @@ const HISTORY_MESSAGES = 40;
 const MAX_TOOL_RESULT_CHARS = 12000;
 
 export function internalMcpUrl() {
-  return process.env.MCP_INTERNAL_URL ?? `http://127.0.0.1:${config.port}/mcp`;
+  if (process.env.MCP_INTERNAL_URL) return process.env.MCP_INTERNAL_URL;
+  // A serverless function has no local port to call, so Genie uses the public MCP endpoint, like any other client.
+  return config.serverless ? `${config.publicBaseUrl}/mcp` : `http://127.0.0.1:${config.port}/mcp`;
 }
 
 /** Gemini's OpenAI-compatible endpoint rejects some JSON-Schema keywords; keep the schema simple. */
