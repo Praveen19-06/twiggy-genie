@@ -68,6 +68,17 @@ describe('Genie runtime guarantees', () => {
     expect(await orders(s.user.id)).toHaveLength(0);
   });
 
+  it('cannot fill the cart when the opening message names no food, but can once the user answers', async () => {
+    const s = await session({ diet: 'nonveg', city: 'Bengaluru' });
+    const r1 = await s.say('something nice', scripted([
+      { calls: [['add_to_cart', { dish_id: 'D0001' }]] },
+      (msgs) => { expect(JSON.stringify(msgs)).toMatch(/BLOCKED_BY_GENIE/); return { text: 'Biryani, dosa or something Chinese?' }; },
+    ]));
+    expect(r1.tool_calls[0]).toMatchObject({ name: 'add_to_cart', ok: false, blocked: true });
+    const r2 = await s.say('you pick', scripted([{ calls: [['add_to_cart', { dish_id: 'D0001' }]] }, { text: 'Added.' }]));
+    expect(r2.tool_calls[0].ok).toBe(true);
+  });
+
   it('needs two separate yeses above ₹2,000', async () => {
     const s = await session({ diet: 'nonveg', city: 'Bengaluru', budget: 400 });
     await s.say('7 of D0001', scripted([{ calls: [['add_to_cart', { dish_id: 'D0001', quantity: 7 }], ['preview_order', {}]] }, { text: 'Total ₹2401. Confirm?' }]));

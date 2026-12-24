@@ -5,6 +5,7 @@ evals/runs/*.json
 !evals/runs/run0-rate-limited.json
 !evals/runs/before.json
 !evals/runs/after.json
+!evals/runs/live.json
 !evals/runs/run2-daily-quota.json
 
 # Claude Code local state

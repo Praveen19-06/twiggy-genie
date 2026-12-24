@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, getToken, setToken, streamSSE } from './api';
+
+const EvalsPage = lazy(() => import('./Evals'));
 
 // ---------- types ---------------------------------------------------------------------------------
 type Profile = { id: string; email: string | null; name: string; diet: string; allergens: string[]; budget: number; city: string; address: string };
@@ -90,11 +92,22 @@ function AuthScreen({ onAuthed }: { onAuthed: (p: Profile) => void }) {
       setToken(r.token); onAuthed(r.user);
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
+  // A fresh private account with a sample profile, so anyone can try Genie without signing up.
+  const demo = async () => {
+    setErr(''); setBusy(true);
+    try {
+      const r = await api('POST', '/api/eval/token', { name: 'Guest', city: 'Bengaluru', diet: 'veg', allergens: ['peanut'], budget: 500 });
+      setToken(r.token); onAuthed(r.user);
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
   return (
     <div className="auth">
       <div className="auth-card">
         <div className="brand big"><span className="lamp">✦</span> Genie <small>by Twiggy</small></div>
         <p className="muted">Order food by just saying what you want. Genie respects your diet, allergies and budget, and always asks before ordering.</p>
+        <button className="primary demo-btn" disabled={busy} onClick={demo}>Try the demo, no sign-up</button>
+        <p className="muted small demo-note">Starts a guest account: vegetarian, no peanuts, Bengaluru, ₹500 budget. Orders are simulated and nothing is charged.</p>
+        <div className="or"><span>or use your own account</span></div>
         <div className="tabs">
           <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')}>Log in</button>
           <button className={mode === 'signup' ? 'on' : ''} onClick={() => setMode('signup')}>Sign up</button>
@@ -107,6 +120,7 @@ function AuthScreen({ onAuthed }: { onAuthed: (p: Profile) => void }) {
           {err && <div className="error">{err}</div>}
           <button className="primary" disabled={busy}>{busy ? '…' : mode === 'login' ? 'Log in' : 'Create account'}</button>
         </form>
+        <a className="evals-link" href="/evals">See how Genie scores on 40 test requests</a>
       </div>
     </div>
   );
@@ -295,6 +309,11 @@ function speak(text: string) {
 
 // ---------- main app -----------------------------------------------------------------------------
 export function App() {
+  if (/^\/evals\/?$/.test(location.pathname)) return <Suspense fallback={null}><EvalsPage /></Suspense>;
+  return <Main />;
+}
+
+function Main() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [checked, setChecked] = useState(false);
   useEffect(() => {
@@ -317,6 +336,7 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
   const [modal, setModal] = useState<'profile' | 'mcp' | null>(null);
   const [speakOn, setSpeakOn] = useState(false);
   const [showTrace, setShowTrace] = useState(true);
+  const [sheet, setSheet] = useState(false); // phones: cart and order tracking open as a bottom sheet
   const endRef = useRef<HTMLDivElement>(null);
   const lastStatus = useRef<Record<string, string>>({});
 
@@ -423,6 +443,7 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
           <button className="ghost small" onClick={() => setShowTrace((s) => !s)}>{showTrace ? 'Hide' : 'Show'} tool calls</button>
           <button className="ghost small" onClick={() => setModal('mcp')}>MCP token</button>
           <button className="ghost small" onClick={() => { setItems([]); setConversationId(undefined); setPreview(null); }}>New chat</button>
+          <a className="ghost small" href="/evals">Test results</a>
           <button className="ghost small" onClick={logout}>Log out</button>
         </div>
       </header>
@@ -434,6 +455,8 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
                 <h2>Namaste{profile.name && profile.name !== 'Twiggy user' ? `, ${profile.name.split(' ')[0]}` : ''} 👋</h2>
                 <p className="muted">Tell me what you feel like eating. English, Hindi or Hinglish all work.</p>
                 <div className="sugg">{suggestions().map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}</div>
+                <p className="muted small guard-title">Or watch the guardrails work</p>
+                <div className="sugg">{['Egg fried rice please', 'Order 10 masala dosas for the office'].map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}</div>
               </div>
             )}
             {groupItems(items).map((it, i) => {
@@ -455,6 +478,12 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
             <div ref={endRef} />
           </div>
           <div className="composer-wrap">
+            {(!!cart?.items.length || order) && (
+              <button type="button" className={preview ? 'cart-bar ready' : 'cart-bar'} onClick={() => setSheet(true)}>
+                <span className="grow">{cart?.items.length ? `🛍 ${cart.items.reduce((n, i) => n + i.quantity, 0)} in cart · ₹${cart.total}` : `Order: ${STEP_LABEL[order!.status]}`}</span>
+                <b>{cart?.items.length ? (preview ? 'Review and order' : 'View cart') : 'Track'}</b>
+              </button>
+            )}
             <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
               {voice.supported && <button type="button" className={voice.listening ? 'icon live' : 'icon'} title="Speak" onClick={voice.listening ? voice.stop : voice.start}>🎙</button>}
               <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={busy ? 'Genie is working…' : 'e.g. 2 paneer biryanis under 600, no peanuts'} disabled={busy} />
@@ -464,9 +493,11 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
             <div className="composer-note">Genie always shows a preview and asks before placing an order.</div>
           </div>
         </section>
-        <aside>
-          <CartPanel cart={cart} preview={preview} busy={busy} onConfirm={() => send(preview?.high_value && preview?.yes_count >= 1 ? 'Yes, I confirm again' : 'Yes')} />
-          <OrderPanel order={order} onCancel={(id) => send(`Cancel my order ${id}`)} />
+        {sheet && <div className="sheet-bg" onClick={() => setSheet(false)} />}
+        <aside className={sheet ? 'open' : ''}>
+          <button className="ghost sheet-close" onClick={() => setSheet(false)}>Close</button>
+          <CartPanel cart={cart} preview={preview} busy={busy} onConfirm={() => { setSheet(false); send(preview?.high_value && preview?.yes_count >= 1 ? 'Yes, I confirm again' : 'Yes'); }} />
+          <OrderPanel order={order} onCancel={(id) => { setSheet(false); send(`Cancel my order ${id}`); }} />
           <div className="panel guards">
             <h4>🛡 Always on</h4>
             <ul>

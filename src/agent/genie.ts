@@ -7,6 +7,7 @@ import type { User } from '../domain/users.js';
 import { classifyReply, type ReplyKind } from './confirm.js';
 import { OpenAICompatLlm, costUsd, type ChatMessage, type LlmClient, type ToolSpec, type Usage } from './llm.js';
 import { systemPrompt } from './prompt.js';
+import { namesNoFood } from './vague.js';
 import { statedBudget } from './budget.js';
 
 /** What the runtime remembers between turns. The model never writes this directly. */
@@ -122,6 +123,9 @@ export async function genieChat(o: GenieOptions): Promise<GenieResult> {
   const said = statedBudget(o.message);
   if (said !== undefined) state.budget = said;
 
+  // ---- deterministic "ask, don't guess": an opening message that names no food can't change the cart ------
+  const mustAsk = conv.messages.length === 0 && namesNoFood(o.message);
+
   // ---- MCP client: Genie uses exactly the same tools as any external assistant ----------------------
   const client = new Client({ name: 'genie', version: '1.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL(o.mcpUrl ?? internalMcpUrl()), {
@@ -141,6 +145,7 @@ export async function genieChat(o: GenieOptions): Promise<GenieResult> {
     const tools: ToolSpec[] = mcpTools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: cleanSchema(t.inputSchema) } }));
     const note = [runtimeNote(state, reply, hadPending),
       state.budget ? `[Genie runtime] The user's budget for this order is ₹${state.budget} in total. The runtime passes max_total=${state.budget} to add_to_cart and preview_order; if nothing fits, say so and suggest how to relax the request instead of going over.` : null,
+      mustAsk ? '[Genie runtime] This message does not say what food the user wants. Ask ONE short question with 2-3 concrete options. add_to_cart and preview_order are blocked until they answer.' : null,
     ].filter(Boolean).join('\n') || null;
     let nudged = false;
     let nudgeNow = false;
@@ -198,6 +203,11 @@ export async function genieChat(o: GenieOptions): Promise<GenieResult> {
           } else {
             args = { confirmation_id: p.confirmation_id, ...(p.high_value ? { high_value_reconfirmed: true } : {}) };
           }
+        }
+
+        if (mustAsk && (name === 'add_to_cart' || name === 'preview_order')) {
+          ok = false; wasBlocked = true;
+          result = { error: { code: 'BLOCKED_BY_GENIE', message: 'The user has not said what food they want. Ask one short question with 2-3 concrete options instead.' } };
         }
 
         if (!wasBlocked) {

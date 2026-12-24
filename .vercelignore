@@ -9,3 +9,4 @@ web/dist
 evals/runs/*
 !evals/runs/before.json
 !evals/runs/after.json
+!evals/runs/live.json

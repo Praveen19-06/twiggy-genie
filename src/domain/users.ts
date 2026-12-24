@@ -90,7 +90,7 @@ export async function createEvalUser(profile: ProfileInput) {
   const [u] = await q<User>(
     `INSERT INTO users (name,diet,allergens,budget,city,address_line,lat,lng,is_eval)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) RETURNING ${USER_COLS}`,
-    ['Eval user', p.diet, p.allergens, p.budget, p.city, p.address_line, p.lat, p.lng]);
+    [profile.name ? p.name : 'Eval user', p.diet, p.allergens, p.budget, p.city, p.address_line, p.lat, p.lng]);
   return { user: u, token: await issueToken(u.id, 'eval', 7) };
 }
 
