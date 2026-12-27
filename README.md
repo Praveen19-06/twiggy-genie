@@ -247,7 +247,7 @@ AI tools were used heavily, as the brief allows.
 | Claude Code | Running and debugging against a real LLM, eval runs and fixes, MCP hardening, UI changes, the Vercel deployment, and updates to tests and docs |
 | Gemini 3.5 Flash-Lite | The model behind Genie at runtime. It did not write project code |
 
-Praveen set up the accounts and keys (Neon, Gemini, Vercel), chose Vercel over Render, reviewed the interface and asked for its redesign and the one-click diet switcher, and decided what to ship. Commits made with Claude Code carry a `Co-Authored-By` line.
+Praveen set up the accounts and keys (Neon, Gemini, Vercel), chose Vercel over Render, reviewed the interface and asked for its redesign and the one-click diet switcher, and decided what to ship.
 
 What AI got wrong, and how it was caught:
 
