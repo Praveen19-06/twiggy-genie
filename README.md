@@ -1,5 +1,9 @@
 # Twiggy Genie
 
+### 🔗 Live demo: [twiggy-genie-gray-phi.vercel.app](https://twiggy-genie-gray-phi.vercel.app)
+
+Press **Try the demo**, no sign-up needed · [Test results](https://twiggy-genie-gray-phi.vercel.app/evals) · MCP server: `https://twiggy-genie-gray-phi.vercel.app/mcp`
+
 Natural-language food ordering that is safe by construction. Three pieces, one Node service:
 
 | Piece | What it is | Where |
@@ -7,8 +11,6 @@ Natural-language food ordering that is safe by construction. Three pieces, one N
 | **Twiggy Commerce API** | Restaurants, menus, carts, orders, and an order-status simulator. Seeded from the 120 restaurants / 3,000 dishes dataset. | `src/domain`, `src/http` |
 | **Twiggy MCP server** | Remote MCP over Streamable HTTP at `/mcp`, bearer token per user, typed input and output schemas. | `src/mcp` |
 | **Genie** | Twiggy's own web agent. It calls the **same MCP tools** as any outside assistant, with streaming replies, a visible tool-call trace and a live cart. | `src/agent`, `web/` |
-
-**Live:** `https://twiggy-genie-gray-phi.vercel.app` · MCP: `https://twiggy-genie-gray-phi.vercel.app/mcp`
 
 Architecture and design decisions are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
