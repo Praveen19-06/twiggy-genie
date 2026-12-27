@@ -17,7 +17,8 @@ interface CartItemRow { dish_id: string; quantity: number }
 
 const rid = (p: string) => `${p}_${randomBytes(12).toString('base64url')}`;
 
-async function ensureCart(userId: string, db: Db): Promise<CartRow> {
+/** Creates the cart if needed and locks its row until the transaction ends. */
+export async function lockCart(userId: string, db: Db): Promise<CartRow> {
   await q(`INSERT INTO carts (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [userId], db);
   const [c] = await q<CartRow>(`SELECT * FROM carts WHERE user_id=$1 FOR UPDATE`, [userId], db);
   return c;
@@ -88,8 +89,9 @@ export interface AddToCartInput {
 /**
  * The only way a dish enters a cart. Allergen, diet, closed-restaurant, single-restaurant and budget rules
  * are all checked here, inside a transaction, regardless of what the calling model believes.
+ * `alsoInTx` (group orders) runs in the same transaction after the cart is locked; if it throws, nothing is added.
  */
-export async function addToCart(user: User, input: AddToCartInput) {
+export async function addToCart(user: User, input: AddToCartInput, alsoInTx?: (db: Db) => Promise<void>) {
   const qty = input.quantity ?? 1;
   if (!Number.isInteger(qty) || qty < 0 || qty > 50) throw new TwiggyError('BAD_REQUEST', 'quantity must be an integer between 0 and 50');
   const mode = input.mode ?? 'add';
@@ -98,7 +100,8 @@ export async function addToCart(user: User, input: AddToCartInput) {
   const r = await getRestaurant(dish.restaurant_id);
 
   await tx(async (db) => {
-    const cart = await ensureCart(user.id, db);
+    const cart = await lockCart(user.id, db);
+    await alsoInTx?.(db);
     // Conversation-level constraints only ever tighten. They are stored on the cart so later adds and the preview re-check them.
     const newAvoid = normalizeAllergens([...(cart.avoid_allergens ?? []), ...(input.avoid_allergens ?? [])]);
     const newDiet = stricterDiet(stricterDiet(user.diet, normalizeDiet(cart.diet)), normalizeDiet(input.diet));
@@ -207,7 +210,7 @@ export async function placeOrder(user: User, input: { confirmation_id: string; h
     if (pv.used_at) throw new TwiggyError('CONFIRMATION_USED', 'This confirmation_id was already used. Each preview can place one order.');
     if (pv.expired) throw new TwiggyError('CONFIRMATION_EXPIRED', 'This confirmation_id has expired. Call preview_order again and re-confirm with the user.');
 
-    const cart = await ensureCart(user.id, db);
+    const cart = await lockCart(user.id, db);
     const items = await q<CartItemRow>(`SELECT dish_id, quantity FROM cart_items WHERE user_id=$1`, [user.id], db);
     if (!cart.restaurant_id || hashCart(cart.restaurant_id, items) !== pv.cart_hash) {
       throw new TwiggyError('CART_CHANGED', 'The cart changed after this preview. Call preview_order again and show the user the new preview.');
@@ -227,6 +230,7 @@ export async function placeOrder(user: User, input: { confirmation_id: string; h
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'PLACED',$9) RETURNING *`,
       [id, user.id, p.restaurant!.id, cid, JSON.stringify(p.lines.map(({ prep_minutes: _p, ...l }) => l)), p.total, p.eta, user.address_line, JSON.stringify(history)], db);
     await clearCart(user, db);
+    await q(`UPDATE group_orders SET closed_at=now() WHERE host_id=$1 AND closed_at IS NULL`, [user.id], db); // the shared link ends with the order
     return o;
   });
   const out = await presentOrder(order);

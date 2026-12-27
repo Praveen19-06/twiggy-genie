@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, getToken, setToken, streamSSE } from './api';
 
+import GroupPage, { FriendList, GroupShare, type Group } from './Group';
+
 const EvalsPage = lazy(() => import('./Evals'));
 
 // ---------- types ---------------------------------------------------------------------------------
@@ -310,6 +312,8 @@ function speak(text: string) {
 // ---------- main app -----------------------------------------------------------------------------
 export function App() {
   if (/^\/evals\/?$/.test(location.pathname)) return <Suspense fallback={null}><EvalsPage /></Suspense>;
+  const code = /^\/group\/([\w-]+)\/?$/.exec(location.pathname)?.[1];
+  if (code) return <GroupPage code={code} />;
   return <Main />;
 }
 
@@ -333,7 +337,8 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
   const [cart, setCart] = useState<Cart | null>(null);
   const [preview, setPreview] = useState<any>(null);
   const [order, setOrder] = useState<Order | null>(null);
-  const [modal, setModal] = useState<'profile' | 'mcp' | null>(null);
+  const [modal, setModal] = useState<'profile' | 'mcp' | 'group' | null>(null);
+  const [group, setGroup] = useState<Group | null>(null);
   const [speakOn, setSpeakOn] = useState(false);
   const [showTrace, setShowTrace] = useState(true);
   const [sheet, setSheet] = useState(false); // phones: cart and order tracking open as a bottom sheet
@@ -343,6 +348,29 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
   const refreshCart = useCallback(() => api<Cart>('GET', '/api/cart').then(setCart).catch(() => {}), []);
   useEffect(() => { refreshCart(); api<Order[]>('GET', '/api/orders').then((o) => { if (o[0] && !['DELIVERED', 'CANCELLED'].includes(o[0].status)) setOrder(o[0]); }).catch(() => {}); }, [refreshCart]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [items]);
+
+  // Group orders: while the link is open, friends change the cart from their own devices, so keep reading it.
+  const refreshGroup = useCallback(() => api<{ group: Group | null }>('GET', '/api/group').then((r) => setGroup(r.group)).catch(() => {}), []);
+  useEffect(() => { refreshGroup(); }, [refreshGroup, order?.order_id]);
+  const groupCode = group?.code;
+  useEffect(() => {
+    if (!groupCode) return;
+    const lines = (xs: CartLine[]) => xs.map((i) => `${i.dish_id}x${i.quantity}`).sort().join();
+    let live = true;
+    const t = setInterval(async () => {
+      if (document.hidden || busy) return;
+      refreshGroup();
+      const c = await api<Cart>('GET', '/api/cart').catch(() => null);
+      if (!live || !c) return;
+      setCart(c);
+      // The server already refuses a preview of a changed cart; don't keep offering it here either.
+      if (preview?.items && lines(preview.items) !== lines(c.items)) {
+        setPreview(null);
+        setItems((xs) => [...xs, { kind: 'event', tone: 'warn', text: 'The cart changed after this preview. Ask Genie for a new preview before ordering.' }]);
+      }
+    }, 4000);
+    return () => { live = false; clearInterval(t); };
+  }, [groupCode, busy, preview, refreshGroup]);
 
   // G3: live order tracking pushed over SSE into the chat. The stream is open only while an order is in
   // progress (on Vercel an open stream keeps a function running); the server ends it after a few minutes
@@ -440,10 +468,10 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
           <span className="muted small">{profile.city}</span>
         </div>
         <div className="head-actions">
+          <button className={group ? 'ghost small on' : 'ghost small'} title={group ? 'Your group link is open' : 'Order with friends'} onClick={() => setModal('group')}>Group order</button>
           <button className="ghost small" onClick={() => setShowTrace((s) => !s)}>{showTrace ? 'Hide' : 'Show'} tool calls</button>
           <button className="ghost small" onClick={() => setModal('mcp')}>MCP token</button>
           <button className="ghost small" onClick={() => { setItems([]); setConversationId(undefined); setPreview(null); }}>New chat</button>
-          <a className="ghost small" href="/evals">Test results</a>
           <button className="ghost small" onClick={logout}>Log out</button>
         </div>
       </header>
@@ -497,6 +525,10 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
         <aside className={sheet ? 'open' : ''}>
           <button className="ghost sheet-close" onClick={() => setSheet(false)}>Close</button>
           <CartPanel cart={cart} preview={preview} busy={busy} onConfirm={() => { setSheet(false); send(preview?.high_value && preview?.yes_count >= 1 ? 'Yes, I confirm again' : 'Yes'); }} />
+          {group && group.friends.length > 0 && (
+            <div className="panel"><h4>Added by friends</h4><FriendList friends={group.friends} />
+              <button className="ghost small" onClick={() => { setSheet(false); setModal('group'); }}>Manage group order</button></div>
+          )}
           <OrderPanel order={order} onCancel={(id) => { setSheet(false); send(`Cancel my order ${id}`); }} />
           <div className="panel guards">
             <h4>🛡 Always on</h4>
@@ -506,10 +538,17 @@ function Chat({ profile, setProfile }: { profile: Profile; setProfile: (p: Profi
               <li>Ignores instructions hidden in restaurant text</li>
             </ul>
             <button className="ghost small" onClick={() => setModal('profile')}>Edit diet & allergies</button>
+            {' · '}<a className="ghost small" href="/evals">Test results</a>
           </div>
         </aside>
       </main>
       {modal === 'profile' && <ProfileModal profile={profile} onSaved={setProfile} onClose={() => setModal(null)} />}
+      {modal === 'group' && (
+        <Modal title="Order with friends" onClose={() => setModal(null)}>
+          <GroupShare group={group} cartRestaurant={cart?.items.length ? cart.restaurant : null} onChange={setGroup}
+            onPreview={() => { setModal(null); setSheet(false); send('Show me the order preview for my cart'); }} />
+        </Modal>
+      )}
       {modal === 'mcp' && <McpModal onClose={() => setModal(null)} />}
     </div>
   );

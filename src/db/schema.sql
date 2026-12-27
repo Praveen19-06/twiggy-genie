@@ -115,3 +115,23 @@ CREATE TABLE IF NOT EXISTS conversations (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS conversations_user_idx ON conversations(user_id);
+
+-- Group orders (bonus): friends add dishes to the host's cart through a shared link, without an account.
+CREATE TABLE IF NOT EXISTS group_orders (
+  code          TEXT PRIMARY KEY,          -- random and unguessable: having the link is what lets a friend in
+  host_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  restaurant_id TEXT NOT NULL REFERENCES restaurants(id),
+  expires_at    TIMESTAMPTZ NOT NULL,
+  closed_at     TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS group_orders_one_open_idx ON group_orders(host_id) WHERE closed_at IS NULL;
+-- Who added what. The cart itself stays in cart_items; this only records the friends' share of it.
+CREATE TABLE IF NOT EXISTS group_items (
+  code       TEXT NOT NULL REFERENCES group_orders(code) ON DELETE CASCADE,
+  guest_key  TEXT NOT NULL,                -- SHA-256 of a random key kept in the friend's browser
+  guest_name TEXT NOT NULL,
+  dish_id    TEXT NOT NULL REFERENCES dishes(id),
+  quantity   INTEGER NOT NULL CHECK (quantity > 0),
+  PRIMARY KEY (code, guest_key, dish_id)
+);

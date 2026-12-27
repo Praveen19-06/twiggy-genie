@@ -81,6 +81,17 @@ Policy (system prompt, `src/agent/prompt.ts`), backed by code where possible:
 
 Status comes from elapsed time: step `i` is reached at `placed_at + i × SIM_STEP_SECONDS`. Every read (`track_order`, order lists, the live stream) catches the user's orders up first, so status is correct after the process sleeps or restarts and on serverless hosts with no background process; on a long-running server a 2-second ticker also advances them. `/api/orders/events` streams changes to the browser (SSE): every 2 s it reads the orders whose `updated_at` moved since its cursor (the database clock), looking back 5 s for writes that commit late and dropping statuses it already sent. The event id carries the cursor and the recently sent statuses, and the browser returns it as `Last-Event-ID` when it reconnects, so a new connection, even on another instance, resumes with nothing missed and nothing repeated. On Vercel the stream ends after 240 s (functions stop at 300 s) and the browser reconnects; the page keeps the stream open only while an order is in progress. Genie's chat shows the changes as they happen. Cancellation is allowed only in `PLACED` or `ACCEPTED`, using a compare-and-set update so a race with the simulator can't cancel an order that is already being prepared.
 
+## Group orders
+
+A host opens a link for one restaurant (`group_orders`), and friends add dishes to the host's cart from `/group/<code>` without an account. The code is 96 random bits, lasts 3 hours, and ends when the host orders or stops sharing. The logic is in `src/domain/groups.ts`.
+
+- **Same guardrails.** A friend's dish goes through the host's `addToCart`, so allergens, diet, stated budget and closed-restaurant checks apply unchanged. A friend's own filters can only block more.
+- **Same confirmation.** Friends have no route to preview or order. A dish added after the preview changes the cart hash, so the old confirmation id fails with `CART_CHANGED`.
+- **No races.** A friend's add and `place_order` lock the same cart row, and the add re-checks that the group is open while holding it, so a dish can't slip into the cart after the order.
+- **Privacy.** Friends see the host's first name, the menu and the cart, not the address, allergies or budget; refusals say only that the dish doesn't fit. Hidden dishes can still hint at the host's diet.
+- **Untrusted names.** Friends' names appear only on web pages. They are never in a tool result, so they can't carry instructions to a model.
+- **Trade-off.** Anyone with the link can add up to 20 portions. The host sees everything before saying yes, and both pages poll every 4 to 5 seconds instead of using a push channel.
+
 ## MCP transport
 
 Stateless Streamable HTTP. For each `POST /mcp` the bearer token is resolved to a user, an `McpServer` bound to that user is built, and the request is handled with `enableJsonResponse`. There are no sessions to lose and no sticky routing; it scales horizontally and survives free-tier sleeps. `GET`/`DELETE` return 405 (no server-initiated streams are needed). A missing or invalid token returns 401 with `WWW-Authenticate` saying how to get one.

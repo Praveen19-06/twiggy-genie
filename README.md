@@ -131,6 +131,7 @@ Errors come back as `isError: true` with a stable code: `ALLERGEN_CONFLICT`, `DI
 | M5 Guardrails | Done, live | `npm test`, plus 0 constraint violations in the live eval |
 | M6 Evals | Done | All 40 intents, results below |
 | G1 Streaming and tool trace, G2 preference memory, G3 live tracking | Done, live | Live tracking checked on the deployment |
+| Bonus: group orders | Done, live | `npm test` (7 tests), plus a friend's add and a Genie order in the browser |
 | Bonus: Hinglish, time-of-day suggestions | Done, live | Hinglish yes/no is covered by `npm test` |
 | Bonus: voice | Built, live | Needs Chrome or Edge; no automated test |
 
@@ -148,6 +149,7 @@ Known limits: replies vary between runs because Genie uses an LLM, and the free 
 - **G1** Streaming replies (SSE), with an expandable tool-call trace showing arguments, result and timing for each call.
 - **G2** Preference memory: `get_order_history` returns "the usual", and Genie offers repeats.
 - **G3** Live order tracking pushed into the chat over SSE (`/api/orders/events`). The stream reads order changes from the database and resumes exactly after a reconnect, so it works on serverless hosts too.
+- **Bonus: group orders.** Press **Group order**, share the link, and friends add dishes from their own phones without an account. Every dish passes the host's allergen, diet and stated-budget checks, friends can also hide what they avoid, and only the host can order. If a friend adds something after the preview, that preview stops working and Genie has to show a new one.
 - **Bonus: Hinglish.** Genie understands and replies in Hinglish ("mera usual order kar do"), and the confirmation check recognises Hinglish yes/no ("haan kar do", "nahi").
 - **Bonus: voice.** Speech input (Web Speech API, `en-IN`) and spoken replies, in Chrome and Edge.
 - **Bonus: time-of-day suggestions.** Genie knows the IST meal period and suggests breakfast, lunch, snacks, dinner or late-night options.
@@ -199,7 +201,7 @@ createdb twiggy_test        # or set TEST_DATABASE_URL (in .env or the shell); n
 npm test
 ```
 
-There are 93 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; Genie's confirmation gate, budget memory and ask-don't-guess rule, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
+There are 100 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; group orders (host guardrails, privacy, stale previews, simultaneous adds); Genie's confirmation gate, budget memory and ask-don't-guess rule, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
 
 ## Deploy
 

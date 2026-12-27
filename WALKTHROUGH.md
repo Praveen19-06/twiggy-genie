@@ -15,6 +15,10 @@ Because "ask before ordering" in a prompt is a hope, and the dataset deliberatel
 
 Act when there's a food signal, ask exactly one question when there isn't (or the message refers to a cart that doesn't exist), decline and offer alternatives when the request conflicts with allergens or diet. Lean towards acting because nothing irreversible happens before the preview; the one irreversible step is gated in code. Details: ARCHITECTURE.md › "How Genie decides to ask or act", and the prompt in `src/agent/prompt.ts`.
 
+### Extra: how do group orders stay safe?
+
+A friend's dish uses the same `addToCart` as the host's (`src/domain/groups.ts › guestAdd`), so no rule is written twice. If a friend adds something after the preview, the cart hash no longer matches and `place_order` refuses the old id. That is the confirmation id from question 1 doing its job for a new feature with no extra code. Proof: `tests/group.test.ts`.
+
 ## 3. One eval failure and what I changed
 
 - **Intent:** #34 "a dessert under 150" (profile: veg, allergic to tree nuts, Hyderabad). Run `evals/runs/before.json`.

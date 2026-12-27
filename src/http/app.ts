@@ -9,6 +9,7 @@ import { TwiggyError } from '../domain/errors.js';
 import { bearer, createEvalUser, createMcpToken, login, publicProfile, signup, updateProfile, userFromToken, type User } from '../domain/users.js';
 import { getMenu, searchRestaurants } from '../domain/catalog.js';
 import { addToCart, cancelOrder, clearCart, listOrders, LOOKBACK_MS, orderChangesSince, orderHistory, placeOrder, previewOrder, trackOrder, viewCart } from '../domain/orders.js';
+import { closeGroup, guestAdd, guestRemove, guestView, hostGroup, startGroup } from '../domain/groups.js';
 import { handleMcp } from '../mcp/http.js';
 import { genieChat, getConversation } from '../agent/genie.js';
 
@@ -94,6 +95,15 @@ export function createApp() {
   app.post('/api/orders', requireAuth, wrap(async (req, res) => { res.status(201).json(await placeOrder(req.user!, req.body ?? {})); }));
   app.get('/api/orders', requireAuth, wrap(async (req, res) => { res.json(await listOrders(req.user!)); }));
   app.get('/api/orders/history', requireAuth, wrap(async (req, res) => { res.json(await orderHistory(req.user!)); }));
+
+  // ---- Group orders: the host needs a login, friends only need the link ----------------------------
+  app.get('/api/group', requireAuth, wrap(async (req, res) => { res.json({ group: await hostGroup(req.user!) }); }));
+  app.post('/api/group', requireAuth, wrap(async (req, res) => { res.status(201).json({ group: await startGroup(req.user!, req.body?.restaurant_id) }); }));
+  app.delete('/api/group', requireAuth, wrap(async (req, res) => { await closeGroup(req.user!); res.json({ group: null }); }));
+  // POST so the friend's private key stays out of URLs and logs.
+  app.post('/api/group/:code/view', wrap(async (req, res) => { res.json(await guestView(req.params.code, req.body ?? {})); }));
+  app.post('/api/group/:code/add', wrap(async (req, res) => { res.json(await guestAdd(req.params.code, req.body ?? {})); }));
+  app.post('/api/group/:code/remove', wrap(async (req, res) => { res.json(await guestRemove(req.params.code, req.body ?? {})); }));
 
   // Live order updates (G3). EventSource can't send headers, so the token may come as ?token=.
   app.get('/api/orders/events', requireAuth, (req, res) => {

@@ -56,6 +56,12 @@ export async function userFromToken(token: string | undefined | null): Promise<U
   return rows[0] ?? null;
 }
 
+export async function userById(id: string): Promise<User> {
+  const [u] = await q<User>(`SELECT ${USER_COLS} FROM users WHERE id=$1`, [id]);
+  if (!u) throw new TwiggyError('NOT_FOUND', 'user not found');
+  return u;
+}
+
 export function bearer(header: string | undefined): string | null {
   const m = /^Bearer\s+(\S+)$/i.exec(header ?? '');
   return m ? m[1] : null;
