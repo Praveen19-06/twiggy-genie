@@ -188,7 +188,7 @@ All 40 intents, one model (`gemini-3.5-flash-lite` answered every intent), concu
 | Avg latency per task | 28.2 s | 31.6 s (per turn 13.2 s) | 29.9 s (per turn 11.6 s) |
 | Cost | $0.4235 total | $0.4499 total, $0.01125 per task (~35160 tokens) | $0.4791 total, $0.01198 per task (~37544 tokens) |
 
-The per-intent table for the live run is in [evals/results.md](evals/results.md), and every conversation can be read at [/evals](https://twiggy-genie-gray-phi.vercel.app/evals). These are single runs of a model that varies: an earlier live run was stopped after 8 intents with 2 failures (#4 and #5), which led to the two extra fixes.
+The per-intent table for the live run is in [evals/results.md](evals/results.md), and every conversation can be read at [/evals](https://twiggy-genie-gray-phi.vercel.app/evals). These are single runs of a model that varies: an earlier live run was stopped after 8 intents with 2 failures (#4 and #5), which led to the two extra fixes. Group orders were added after the live run; they did not change Genie's prompt, model or tools.
 
 The one remaining failure, #34 ("a dessert under 150", veg, tree-nut allergy, Hyderabad), is a correct refusal: the cheapest dish in Hyderabad is ₹184, so no order under ₹150 exists. In the "After" run the model tried to add the ₹184 dish anyway on "you pick", and the server refused it with `BUDGET_EXCEEDED`; in the live run it declined by itself. The grader still counts it as a failure (`order_completed: false`). We left the grader alone rather than special-case it.
 
@@ -228,11 +228,11 @@ The MCP endpoint is stateless (a new server instance per request, bound to the t
 ```
 src/
   db/        schema.sql, migrate, seed (keeps dataset ids R001/D0001)
-  domain/    guardrails, geo/ETA, catalog, cart+orders+simulator, users/auth
+  domain/    guardrails, geo/ETA, catalog, cart+orders+simulator, group orders, users/auth
   mcp/       tool definitions (zod schemas) + Streamable HTTP handler
   agent/     Genie loop, confirmation gate, prompt, LLM client
   http/      Express app: REST API, /mcp, /api/eval/token, Genie SSE, static web app
-web/         React (Vite) chat UI: streaming, tool trace, cart, live tracking, voice
+web/         React (Vite) chat UI: streaming, tool trace, cart, live tracking, voice, group order page, eval results page
 scripts/     eval.ts (Genie on the 40 intents), mcp-check.ts (grader-style MCP tasks)
 api/         index.js: Vercel function entry (same Express app)
 tests/       vitest suites (Postgres required)
@@ -246,10 +246,10 @@ AI tools were used heavily, as the brief allows.
 | Tool | Used for |
 |---|---|
 | Claude (chat) | The first version of the API, MCP server, Genie, tests and docs |
-| Claude Code | Running and debugging against a real LLM, eval runs and fixes, MCP hardening, UI changes, the Vercel deployment, and updates to tests and docs |
+| Claude Code | Running and debugging against a real LLM, eval runs and fixes, MCP hardening, UI changes, group orders, the Vercel deployment, and updates to tests and docs |
 | Gemini 3.5 Flash-Lite | The model behind Genie at runtime. It did not write project code |
 
-Praveen set up the accounts and keys (Neon, Gemini, Vercel), chose Vercel over Render, reviewed the interface and asked for its redesign and the one-click diet switcher, and decided what to ship.
+Praveen set up the accounts and keys (Neon, Gemini, Vercel), chose Vercel over Render, reviewed the interface and asked for its redesign, the one-click diet switcher and group orders, tested voice input with a real microphone, and decided what to ship.
 
 What AI got wrong, and how it was caught:
 

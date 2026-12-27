@@ -39,6 +39,7 @@ flowchart LR
 | `carts`, `cart_items` | One cart per user, one restaurant per cart. The cart also stores constraints stated in conversation: `avoid_allergens`, `diet`, `max_total`. These can only be tightened, and reset when an order is placed. |
 | `order_previews` | Confirmation ids: `cnf_…`, user, restaurant, **cart hash**, total, `high_value`, `expires_at`, `used_at`. |
 | `orders` | Items snapshot, total, ETA, delivery address (copied from the profile), status, and status history. Each order references the preview it consumed (unique). |
+| `group_orders`, `group_items` | A host's shared link (random code, one restaurant, expiry, at most one open per host) and which friend added what. The dishes themselves stay in the host's cart. |
 | `conversations` | Genie's message history and **runtime state** (pending preview, number of "yes" replies), kept on the server so a client can't fake them. |
 
 ## Delivery ETA
