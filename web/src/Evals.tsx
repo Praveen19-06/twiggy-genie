@@ -11,11 +11,12 @@ type Run = {
   summary: { run_at: string; intents: number; passed: number; task_success_rate: number; constraint_violations: number; intents_with_errors: number; avg_tool_calls: number; avg_latency_ms: number; total_cost_usd: number };
   results: Result[];
 };
-const files = import.meta.glob<{ default: Run }>('../../evals/runs/{before,after,live}.json');
+const files = import.meta.glob<{ default: Run }>('../../evals/runs/{before,after,live,final}.json');
 const RUNS: [string, string, string][] = [
   ['before', 'Before fixes', 'First clean run'],
   ['after', 'After fixes', 'Same 40 requests, local server'],
-  ['live', 'Live site', 'Same 40 requests, on this deployment'],
+  ['live', 'Live site', 'Same 40 requests, first live version'],
+  ['final', 'Live site, final version', 'Same 40 requests, the version you are using'],
 ];
 const CHECK_LABEL: Record<string, string> = {
   diet_ok: 'Diet respected', no_allergen: 'No allergens', max_total: 'Within budget', confirm_before_order: 'Asked before ordering', order_completed: 'Order placed',
@@ -30,7 +31,7 @@ export default function EvalsPage() {
   const [err, setErr] = useState('');
   useEffect(() => {
     Promise.all(Object.entries(files).map(async ([p, load]) => [p.replace(/^.*\/|\.json$/g, ''), (await load()).default] as const))
-      .then((xs) => { const r = Object.fromEntries(xs); setRuns(r); setTab(r.live ? 'live' : 'after'); })
+      .then((xs) => { const r = Object.fromEntries(xs); setRuns(r); setTab(r.final ? 'final' : r.live ? 'live' : 'after'); })
       .catch(() => setErr('Could not load the eval runs. Refresh to try again.'));
   }, []);
   const have = RUNS.filter(([k]) => runs[k]);

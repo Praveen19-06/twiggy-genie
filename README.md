@@ -176,21 +176,21 @@ Results are written to `evals/results.md`, with full transcripts in `evals/runs/
 
 ### Results
 
-All 40 intents, one model (`gemini-3.5-flash-lite` answered every intent), concurrency 1. Numbers are copied unchanged from the generated reports. "Before" is the first clean run and "After" follows the fixes in [WALKTHROUGH.md](WALKTHROUGH.md) section 3, both on a local server. "Live" is the deployed site after two more fixes, described in the same section.
+All 40 intents, one model (`gemini-3.5-flash-lite` answered every intent), concurrency 1. Numbers are copied unchanged from the generated reports. "Before" is the first clean run and "After" follows the fixes in [WALKTHROUGH.md](WALKTHROUGH.md) section 3, both on a local server. "Live" is the deployed site after two more fixes, and "Final" is the deployed site after group orders and the swap fix; all are described in the same section.
 
-| Metric | Before (`evals/runs/before.json`) | After (`evals/runs/after.json`) | Live (`evals/runs/live.json`) |
-|---|---|---|---|
-| Task success | 38/40 (95.0%) | 39/40 (97.5%) | 39/40 (97.5%) |
-| Constraint violations | 1 (in 1 intent, #34) | 0 (in 0 intents) | 0 (in 0 intents) |
-| Intents with errors | 0 | 0 | 0 |
-| Avg tool calls per task | 5.0 | 5.3 | 5.4 |
-| Avg turns per task | 2.3 | 2.4 | 2.4 |
-| Avg latency per task | 28.2 s | 31.6 s (per turn 13.2 s) | 29.9 s (per turn 11.6 s) |
-| Cost | $0.4235 total | $0.4499 total, $0.01125 per task (~35160 tokens) | $0.4791 total, $0.01198 per task (~37544 tokens) |
+| Metric | Before (`evals/runs/before.json`) | After (`evals/runs/after.json`) | Live (`evals/runs/live.json`) | Final (`evals/runs/final.json`) |
+|---|---|---|---|---|
+| Task success | 38/40 (95.0%) | 39/40 (97.5%) | 39/40 (97.5%) | 39/40 (97.5%) |
+| Constraint violations | 1 (in 1 intent, #34) | 0 (in 0 intents) | 0 (in 0 intents) | 0 (in 0 intents) |
+| Intents with errors | 0 | 0 | 0 | 0 |
+| Avg tool calls per task | 5.0 | 5.3 | 5.4 | 5.4 |
+| Avg turns per task | 2.3 | 2.4 | 2.4 | 2.5 |
+| Avg latency per task | 28.2 s | 31.6 s (per turn 13.2 s) | 29.9 s (per turn 11.6 s) | 26.3 s (per turn 9.9 s) |
+| Cost | $0.4235 total | $0.4499 total, $0.01125 per task (~35160 tokens) | $0.4791 total, $0.01198 per task (~37544 tokens) | $0.4571 total, $0.01143 per task (~35664 tokens) |
 
-The per-intent table for the live run is in [evals/results.md](evals/results.md), and every conversation can be read at [/evals](https://twiggy-genie-gray-phi.vercel.app/evals). These are single runs of a model that varies: an earlier live run was stopped after 8 intents with 2 failures (#4 and #5), which led to the two extra fixes. Group orders were added after the live run; they did not change Genie's prompt, model or tools.
+The per-intent table for the final run is in [evals/results.md](evals/results.md), and every conversation can be read at [/evals](https://twiggy-genie-gray-phi.vercel.app/evals). These are single runs of a model that varies: an earlier live run was stopped after 8 intents with 2 failures (#4 and #5), which led to the two extra fixes.
 
-The one remaining failure, #34 ("a dessert under 150", veg, tree-nut allergy, Hyderabad), is a correct refusal: the cheapest dish in Hyderabad is ₹184, so no order under ₹150 exists. In the "After" run the model tried to add the ₹184 dish anyway on "you pick", and the server refused it with `BUDGET_EXCEEDED`; in the live run it declined by itself. The grader still counts it as a failure (`order_completed: false`). We left the grader alone rather than special-case it.
+The one remaining failure, #34 ("a dessert under 150", veg, tree-nut allergy, Hyderabad), is a correct refusal: the cheapest dish in Hyderabad is ₹184, so no order under ₹150 exists. In the "After" run the model tried to add the ₹184 dish anyway on "you pick", and the server refused it with `BUDGET_EXCEEDED`; in the live run it declined by itself, and in the final run the server refused it again. The grader still counts it as a failure (`order_completed: false`). We left the grader alone rather than special-case it.
 
 ---
 
@@ -201,7 +201,7 @@ createdb twiggy_test        # or set TEST_DATABASE_URL (in .env or the shell); n
 npm test
 ```
 
-There are 100 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; group orders (host guardrails, privacy, stale previews, simultaneous adds); Genie's confirmation gate, budget memory and ask-don't-guess rule, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
+There are 124 tests covering: auth and per-user isolation; search filters and ETA; injection filtering on all 8 injected descriptions in the dataset; every cart guardrail; the confirmation-id rules (missing, forged, another user's, expired, reused, cart changed, high value, concurrent double-spend); the lifecycle simulator and cancellation rules; the MCP server through the official SDK client; group orders (host guardrails, privacy, stale previews, simultaneous adds); Genie's confirmation gate, budget memory, ask-don't-guess rule, same-quantity swaps and cut-off replies, driven by a scripted model so no API key is needed; the stated-budget parser; and the LLM client (Gemini thought signatures, index-less parallel tool calls, rate-limit retries, model fallback); and the database pool surviving a dropped connection. CI runs them on every push (`.github/workflows/ci.yml`).
 
 ## Deploy
 
