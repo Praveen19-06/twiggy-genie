@@ -79,6 +79,27 @@ describe('Genie runtime guarantees', () => {
     expect(r2.tool_calls[0].ok).toBe(true);
   });
 
+  it('keeps the number of portions when a dish is swapped', async () => {
+    const s = await session({ diet: 'nonveg', city: 'Bengaluru', budget: 5000 });
+    const { rows } = await pool.query(`SELECT id FROM dishes WHERE restaurant_id=(SELECT restaurant_id FROM dishes WHERE id='D0001') AND id<>'D0001' LIMIT 1`);
+    await s.say('two of D0001', scripted([{ calls: [['add_to_cart', { dish_id: 'D0001', quantity: 2 }], ['preview_order', {}]] }, { text: 'Confirm?' }]));
+    const r = await s.say('swap it for something less spicy', scripted([
+      { calls: [['add_to_cart', { dish_id: 'D0001', quantity: 0, mode: 'set' }], ['add_to_cart', { dish_id: rows[0].id }], ['preview_order', {}]] },
+      (msgs) => { expect(JSON.stringify(msgs)).toMatch(/had 2 portions/); return { calls: [['add_to_cart', { dish_id: rows[0].id, quantity: 2, mode: 'set' }], ['preview_order', {}]] }; },
+      { text: 'Confirm?' },
+    ]));
+    expect(r.tool_calls.map((t) => [t.name, t.ok])).toEqual([['add_to_cart', true], ['add_to_cart', true], ['preview_order', false], ['add_to_cart', true], ['preview_order', true]]);
+    expect(r.state.pending?.total).toBeGreaterThan(0);
+  });
+
+  it('finishes a reply the model cut off', async () => {
+    const s = await session({ diet: 'veg', city: 'Bengaluru' });
+    const llm = scripted([{ text: 'Here are light options:\n\n1' }, { text: '1. Pani Puri, ₹92. Shall I add it?' }]);
+    const r = await s.say('show me light snacks', llm);
+    expect(JSON.stringify(llm.seen[1].at(-1))).toMatch(/was cut off/);
+    expect(r.text).toBe('Here are light options:\n\n1\n1. Pani Puri, ₹92. Shall I add it?');
+  });
+
   it('needs two separate yeses above ₹2,000', async () => {
     const s = await session({ diet: 'nonveg', city: 'Bengaluru', budget: 400 });
     await s.say('7 of D0001', scripted([{ calls: [['add_to_cart', { dish_id: 'D0001', quantity: 7 }], ['preview_order', {}]] }, { text: 'Total ₹2401. Confirm?' }]));

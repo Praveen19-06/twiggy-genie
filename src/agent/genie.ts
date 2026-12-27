@@ -8,6 +8,7 @@ import { classifyReply, type ReplyKind } from './confirm.js';
 import { OpenAICompatLlm, costUsd, type ChatMessage, type LlmClient, type ToolSpec, type Usage } from './llm.js';
 import { systemPrompt } from './prompt.js';
 import { namesNoFood } from './vague.js';
+import { looksCutOff, swapKeepsPortions } from './reply.js';
 import { statedBudget } from './budget.js';
 
 /** What the runtime remembers between turns. The model never writes this directly. */
@@ -149,17 +150,29 @@ export async function genieChat(o: GenieOptions): Promise<GenieResult> {
     ].filter(Boolean).join('\n') || null;
     let nudged = false;
     let nudgeNow = false;
+    let cutOff = ''; // the start of a reply the model left unfinished
+
+    // A swap keeps the number of portions ("make it two", then "swap it for something milder" is still two).
+    const portions = async () => Number(((await client.callTool({ name: 'view_cart', arguments: {} })).structuredContent as any)?.item_count ?? 0);
+    let swapPortions = conv.messages.length > 0 && swapKeepsPortions(o.message) ? await portions() : 0;
 
     for (let step = 0; step < MAX_STEPS; step++) {
       const msgs: ChatMessage[] = [{ role: 'system', content: systemPrompt(o.user, o.now) }, ...trimHistory(history)];
       if (note) msgs.push({ role: 'system', content: note });
       if (nudgeNow) msgs.push({ role: 'system', content: '[Genie runtime] Your last response was empty. Reply to the user now in one short message, based on the tool results above.' });
       nudgeNow = false;
+      if (cutOff) msgs.push({ role: 'system', content: `[Genie runtime] Your reply to the user was cut off. They have already seen this part: ${JSON.stringify(cutOff)}. Write only the rest of it, starting with the next full list item or sentence.` });
       llmCalls++;
       const turn = await llm.turn(msgs, tools, (d) => emit('text', { delta: d }));
       usage.input_tokens += turn.usage.input_tokens;
       usage.output_tokens += turn.usage.output_tokens;
       usage.estimated ||= turn.usage.estimated;
+      if (cutOff) { turn.text = `${cutOff}\n${turn.text}`.trim(); cutOff = ''; }
+      else if (!turn.tool_calls.length && looksCutOff(turn.text) && !nudged && step < MAX_STEPS - 1) {
+        nudged = true; cutOff = turn.text;
+        emit('text', { delta: '\n' });
+        continue;
+      }
       history.push({ role: 'assistant', content: turn.text || null, ...(turn.tool_calls.length ? { tool_calls: turn.tool_calls } : {}) });
       if (turn.text) finalText = turn.text;
       if (!turn.tool_calls.length) {
@@ -208,6 +221,15 @@ export async function genieChat(o: GenieOptions): Promise<GenieResult> {
         if (mustAsk && (name === 'add_to_cart' || name === 'preview_order')) {
           ok = false; wasBlocked = true;
           result = { error: { code: 'BLOCKED_BY_GENIE', message: 'The user has not said what food they want. Ask one short question with 2-3 concrete options instead.' } };
+        }
+
+        if (name === 'preview_order' && swapPortions) {
+          const now = await portions();
+          if (now > 0 && now < swapPortions) {
+            ok = false; wasBlocked = true;
+            result = { error: { code: 'BLOCKED_BY_GENIE', message: `The cart had ${swapPortions} portions before this swap and now has ${now}. A swap keeps the number of portions: fix it with add_to_cart mode "set", then call preview_order again. If the new dish can't be ordered in that quantity, preview what is possible and tell the user.` } };
+          }
+          swapPortions = 0; // checked once, so a swap that really can't keep the quantity isn't stuck
         }
 
         if (!wasBlocked) {

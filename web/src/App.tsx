@@ -73,6 +73,7 @@ function Markdown({ text }: { text: string }) {
     const m = /^\s*(?:[-*•]|\d+\.)\s+(.*)$/.exec(line);
     if (m) { bullets.push(m[1]); continue; }
     flush();
+    if (/^\s*(?:\d{1,2}[.)]?|[-*•])\s*$/.test(line)) continue; // a list marker with no text
     if (line.trim()) out.push(<p key={out.length}>{inline(line)}</p>);
   }
   flush();
