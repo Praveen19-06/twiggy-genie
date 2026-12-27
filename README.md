@@ -133,7 +133,7 @@ Errors come back as `isError: true` with a stable code: `ALLERGEN_CONFLICT`, `DI
 | G1 Streaming and tool trace, G2 preference memory, G3 live tracking | Done, live | Live tracking checked on the deployment |
 | Bonus: group orders | Done, live | `npm test` (7 tests), plus a friend's add and a Genie order in the browser |
 | Bonus: Hinglish, time-of-day suggestions | Done, live | Hinglish yes/no is covered by `npm test` |
-| Bonus: voice | Built, live | Needs Chrome or Edge; no automated test |
+| Bonus: voice | Done, live | Speech input checked by hand with a real microphone; needs Chrome or Edge, no automated test |
 
 Known limits: replies vary between runs because Genie uses an LLM, and the free Gemini tier has a daily request quota (Genie then switches to fallback models). There is no email verification or password reset.
 
