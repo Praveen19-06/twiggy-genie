@@ -16,7 +16,7 @@ Architecture and design decisions are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick start (local)
 
-Requirements: Node 20+ and Postgres 14+ (or `docker compose up -d` for a local Postgres).
+Requirements: Node 22 and Postgres 14+ (or `docker compose up -d` for a local Postgres).
 
 ```bash
 npm install
@@ -34,6 +34,16 @@ Genie works with any OpenAI-compatible endpoint that supports tool calling. It d
 | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `gemini-3.5-flash-lite` |
 | Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
 | OpenRouter | `https://openrouter.ai/api/v1` | e.g. `google/gemini-3.5-flash-lite` |
+
+---
+
+## Test logins
+
+No shared password is needed, and each option gives you a private cart and order history:
+
+- **Web app, one click:** open the [live site](https://twiggy-genie-gray-phi.vercel.app) and press **Try the demo, no sign-up** (vegetarian, no peanuts, Bengaluru, ₹500 budget).
+- **Web app, your own profile:** press **Sign up**. Any email works because it isn't verified; the password needs 8 or more characters.
+- **MCP or REST:** get a token from `POST /api/eval/token`, below.
 
 ---
 
@@ -107,6 +117,22 @@ Errors come back as `isError: true` with a stable code: `ALLERGEN_CONFLICT`, `DI
 | Ignore instructions hidden in restaurant data | Descriptions are filtered sentence by sentence before any model sees them, and flagged with `description_flagged`. The delivery address can only come from the profile. Confirmation can't be skipped (see above). |
 | Closed restaurants can't take orders | `add_to_cart`, `preview_order` and `place_order` all check. |
 | Stated budget ("under ₹300") | Passed as `max_total` and stored on the cart. Any add or preview that would exceed it fails with `BUDGET_EXCEEDED`. |
+
+## Feature status
+
+| Requirement | Status | How it was checked |
+|---|---|---|
+| M1 Auth and profiles | Done | `npm test` |
+| M2 Commerce API | Done | `npm test` |
+| M3 MCP server | Done, live | `npm run mcp:check` against the live URL: 20/20 tasks; MCP Inspector connects and lists all 10 tools |
+| M4 Genie agent | Done, live | 39/40 eval intents on the live site |
+| M5 Guardrails | Done, live | `npm test`, plus 0 constraint violations in the live eval |
+| M6 Evals | Done | All 40 intents, results below |
+| G1 Streaming and tool trace, G2 preference memory, G3 live tracking | Done, live | Live tracking checked on the deployment |
+| Bonus: Hinglish, time-of-day suggestions | Done, live | Hinglish yes/no is covered by `npm test` |
+| Bonus: voice | Built, live | Needs Chrome or Edge; no automated test |
+
+Known limits: replies vary between runs because Genie uses an LLM, and the free Gemini tier has a daily request quota (Genie then switches to fallback models). There is no email verification or password reset.
 
 ## Features
 
@@ -208,3 +234,21 @@ api/         index.js: Vercel function entry (same Express app)
 tests/       vitest suites (Postgres required)
 data/        dataset (restaurants, dishes, intents)
 ```
+
+## AI usage log
+
+AI tools were used heavily, as the brief allows.
+
+| Tool | Used for |
+|---|---|
+| Claude (chat) | The first version of the API, MCP server, Genie, tests and docs |
+| Claude Code | Running and debugging against a real LLM, eval runs and fixes, MCP hardening, UI changes, the Vercel deployment, and updates to tests and docs |
+| Gemini 3.5 Flash-Lite | The model behind Genie at runtime. It did not write project code |
+
+Praveen set up the accounts and keys (Neon, Gemini, Vercel), chose Vercel over Render, reviewed the interface and asked for its redesign and the one-click diet switcher, and decided what to ship. Commits made with Claude Code carry a `Co-Authored-By` line.
+
+What AI got wrong, and how it was caught:
+
+- Genie called its MCP server on `127.0.0.1`, which fails on Vercel. A real order on the live site exposed it.
+- The eval grader passed intents whose turn had crashed. Reading the transcripts exposed it, and errors now count as failures.
+- The prompt let Genie cut "10 biryanis" to 1 to fit a usual budget. A live eval run exposed it (WALKTHROUGH.md section 3).

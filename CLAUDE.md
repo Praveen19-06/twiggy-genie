@@ -8,9 +8,9 @@ Hidden tests connect to the MCP server and run 15 ordering tasks. The walkthroug
 how the agent decides to ask or act, and one eval failure and what was changed.
 
 ## Status (built and tested in an earlier Claude chat)
-- Everything in README "Features" is implemented. `npm test` passes 49 tests (needs Postgres; set TEST_DATABASE_URL).
-- Design and rationale: ARCHITECTURE.md. Walkthrough answers: WALKTHROUGH.md (section 3 still empty).
-- Genie has NOT been run against a real LLM yet. The earlier environment had no network access to LLM providers.
+- Everything in README "Features" is implemented. `npm test` passes 93 tests (needs Postgres; set TEST_DATABASE_URL).
+- Design and rationale: ARCHITECTURE.md. Walkthrough answers: WALKTHROUGH.md.
+- Live on Vercel: https://twiggy-genie-gray-phi.vercel.app. Live eval: 39/40, 0 constraint violations (`evals/runs/live.json`).
 
 ## Next steps
 1. Set up `.env` (copy .env.example): DATABASE_URL (local Postgres or Neon) and LLM_API_KEY (Gemini by default).
